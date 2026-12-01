@@ -1,0 +1,6 @@
+.env
+.env.*
+*.exe
+*.log
+.git
+/before-lesson-02/

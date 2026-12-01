@@ -1,0 +1,398 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"golang.org/x/crypto/bcrypt"
+)
+
+const testEmail = "learner-a@example.invalid"
+const testPassword = "training-password-123"
+const testUserQuery = "SELECT user_id, password_hash FROM users WHERE email = $1"
+
+func newTestApp(t *testing.T) (*App, sqlmock.Sqlmock) {
+	t.Helper()
+
+	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Error(err)
+		}
+		db.Close()
+	})
+
+	return &App{
+		DB:           db,
+		Sessions:     NewSessions(),
+		LoginLimiter: NewLoginLimiter(5, time.Minute),
+	}, mock
+}
+
+func makeTestRequest(handler http.HandlerFunc, method string, path string, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+
+	w := httptest.NewRecorder()
+	handler(w, req)
+
+	return w
+}
+
+func getSessionCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+
+	resp := w.Result()
+	defer resp.Body.Close()
+
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == "edu_session" {
+			return cookie
+		}
+	}
+
+	t.Fatal("session cookie missing")
+	return nil
+}
+
+func checkAPIError(t *testing.T, w *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+
+	if w.Code != status {
+		t.Fatalf("status: got %d, want %d", w.Code, status)
+	}
+	if w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatal("error response must be JSON")
+	}
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("error response must not be cached")
+	}
+
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.Code != code || body.Error.Message == "" {
+		t.Fatalf("unexpected error code or empty message: %s", body.Error.Code)
+	}
+}
+
+func TestAuthLifecycle(t *testing.T) {
+	app, mock := newTestApp(t)
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectQuery(testUserQuery).
+		WithArgs(testEmail).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "password_hash"}).
+			AddRow("1", string(hash)))
+
+	started := time.Now()
+	w := makeTestRequest(app.login, http.MethodPost, "/api/v1/auth/login",
+		`{"email":"learner-a@example.invalid","password":"training-password-123"}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("login status: got %d", w.Code)
+	}
+
+	cookie := getSessionCookie(t, w)
+	if cookie.Value == "" || cookie.MaxAge != 3600 {
+		t.Fatal("token missing or cookie lifetime is not one hour")
+	}
+	if cookie.Path != "/" || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatal("unexpected session cookie attributes")
+	}
+
+	app.Sessions.mu.Lock()
+	entry, exists := app.Sessions.values[cookie.Value]
+	app.Sessions.mu.Unlock()
+	if !exists || entry.Expires.Before(started.Add(time.Hour)) ||
+		entry.Expires.After(time.Now().Add(time.Hour)) {
+		t.Fatal("session lifetime is not one hour")
+	}
+
+	w = makeTestRequest(app.me, http.MethodGet, "/api/v1/me", "", cookie)
+	if w.Code != http.StatusOK {
+		t.Fatalf("me status: got %d", w.Code)
+	}
+	var user struct {
+		UserID string `json:"user_id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &user); err != nil {
+		t.Fatal(err)
+	}
+	if user.UserID != "1" {
+		t.Fatal("wrong current user")
+	}
+
+	w = makeTestRequest(app.logout, http.MethodPost, "/api/v1/auth/logout", "", cookie)
+	if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+		t.Fatal("logout must return 204 with an empty body")
+	}
+	cleared := getSessionCookie(t, w)
+	if cleared.Value != "" || cleared.MaxAge >= 0 || cleared.Path != cookie.Path {
+		t.Fatal("session cookie was not cleared")
+	}
+	if _, ok := app.Sessions.Lookup(cookie.Value); ok {
+		t.Fatal("logged-out token is still active")
+	}
+
+	w = makeTestRequest(app.me, http.MethodGet, "/api/v1/me", "", cookie)
+	checkAPIError(t, w, http.StatusUnauthorized, "unauthorized")
+}
+
+func TestLoginErrors(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name        string
+		body        string
+		queryResult string
+		wantStatus  int
+		wantCode    string
+	}{
+		{
+			name:       "invalid JSON",
+			body:       "{",
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "invalid_json",
+		},
+		{
+			name:       "missing email",
+			body:       `{"password":"training-password-123"}`,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "invalid_credentials",
+		},
+		{
+			name:       "missing password",
+			body:       `{"email":"learner-a@example.invalid"}`,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "invalid_credentials",
+		},
+		{
+			name:       "body too large",
+			body:       strings.Repeat("x", maxBody+1),
+			wantStatus: http.StatusRequestEntityTooLarge,
+			wantCode:   "body_too_large",
+		},
+		{
+			name:        "wrong password",
+			body:        `{"email":"learner-a@example.invalid","password":"wrong-password"}`,
+			queryResult: "user",
+			wantStatus:  http.StatusUnauthorized,
+			wantCode:    "invalid_credentials",
+		},
+		{
+			name:        "unknown user",
+			body:        `{"email":"learner-a@example.invalid","password":"training-password-123"}`,
+			queryResult: "empty",
+			wantStatus:  http.StatusUnauthorized,
+			wantCode:    "invalid_credentials",
+		},
+		{
+			name:        "database error",
+			body:        `{"email":"learner-a@example.invalid","password":"training-password-123"}`,
+			queryResult: "error",
+			wantStatus:  http.StatusInternalServerError,
+			wantCode:    "internal_error",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			app, mock := newTestApp(t)
+
+			if test.queryResult != "" {
+				query := mock.ExpectQuery(testUserQuery).WithArgs(testEmail)
+				if test.queryResult == "error" {
+					query.WillReturnError(errors.New("database unavailable"))
+				} else {
+					rows := sqlmock.NewRows([]string{"user_id", "password_hash"})
+					if test.queryResult == "user" {
+						rows.AddRow("1", string(hash))
+					}
+					query.WillReturnRows(rows)
+				}
+			}
+
+			w := makeTestRequest(app.login, http.MethodPost, "/api/v1/auth/login", test.body, nil)
+			checkAPIError(t, w, test.wantStatus, test.wantCode)
+
+			if w.Header().Get("Set-Cookie") != "" {
+				t.Fatal("failed login must not issue a cookie")
+			}
+		})
+	}
+}
+
+func TestMeUnauthorized(t *testing.T) {
+	app := &App{
+		Sessions: NewSessions(),
+	}
+	expired, err := app.Sessions.Create("1", -time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name     string
+		cookie   *http.Cookie
+		wantCode string
+	}{
+		{
+			name:     "missing cookie",
+			wantCode: "unauthorized",
+		},
+		{
+			name:     "empty token",
+			cookie:   &http.Cookie{Name: "edu_session"},
+			wantCode: "unauthorized",
+		},
+		{
+			name:     "unknown token",
+			cookie:   &http.Cookie{Name: "edu_session", Value: "unknown"},
+			wantCode: "unauthorized",
+		},
+		{
+			name:     "expired token",
+			cookie:   &http.Cookie{Name: "edu_session", Value: expired},
+			wantCode: "session_expired",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			w := makeTestRequest(app.me, http.MethodGet, "/api/v1/me", "", test.cookie)
+			checkAPIError(t, w, http.StatusUnauthorized, test.wantCode)
+		})
+	}
+}
+
+func TestLogoutWithoutCookie(t *testing.T) {
+	app := &App{
+		Sessions: NewSessions(),
+	}
+
+	for i := 0; i < 2; i++ {
+		w := makeTestRequest(app.logout, http.MethodPost, "/api/v1/auth/logout", "", nil)
+		if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+			t.Fatal("repeated logout must return 204 with an empty body")
+		}
+
+		cookie := getSessionCookie(t, w)
+		if cookie.Value != "" || cookie.MaxAge >= 0 {
+			t.Fatal("logout must clear the cookie")
+		}
+	}
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	app, _ := newTestApp(t)
+
+	for i := 0; i < 5; i++ {
+		w := makeTestRequest(app.login, http.MethodPost, "/api/v1/auth/login", "{}", nil)
+		checkAPIError(t, w, http.StatusBadRequest, "invalid_credentials")
+	}
+
+	w := makeTestRequest(app.login, http.MethodPost, "/api/v1/auth/login", "{}", nil)
+	checkAPIError(t, w, http.StatusTooManyRequests, "rate_limited")
+}
+
+func TestLoginLimiterWindow(t *testing.T) {
+	limiter := NewLoginLimiter(2, time.Minute)
+	now := time.Unix(1, 0)
+
+	if !limiter.Allow("192.0.2.1", now) {
+		t.Fatal("first attempt rejected")
+	}
+	if !limiter.Allow("192.0.2.1", now) {
+		t.Fatal("second attempt rejected")
+	}
+	if limiter.Allow("192.0.2.1", now) {
+		t.Fatal("limit was not enforced")
+	}
+	if !limiter.Allow("192.0.2.2", now) {
+		t.Fatal("another IP must have its own limit")
+	}
+	if !limiter.Allow("192.0.2.1", now.Add(time.Minute)) {
+		t.Fatal("limit did not reset")
+	}
+}
+
+func TestRequireOwner(t *testing.T) {
+	tests := []struct {
+		name       string
+		userID     string
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name:       "not authenticated",
+			wantStatus: http.StatusUnauthorized,
+			wantCode:   "unauthorized",
+		},
+		{
+			name:       "another user",
+			userID:     "2",
+			wantStatus: http.StatusForbidden,
+			wantCode:   "forbidden",
+		},
+		{
+			name:       "owner",
+			userID:     "1",
+			wantStatus: http.StatusNoContent,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			app := &App{
+				Sessions: NewSessions(),
+			}
+			var cookie *http.Cookie
+			if test.userID != "" {
+				token, err := app.Sessions.Create(test.userID, time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cookie = &http.Cookie{Name: "edu_session", Value: token}
+			}
+
+			handler := func(w http.ResponseWriter, r *http.Request) {
+				if !app.requireOwner(w, r, "1") {
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}
+
+			w := makeTestRequest(handler, http.MethodGet, "/test-resource", "", cookie)
+			if test.wantCode != "" {
+				checkAPIError(t, w, test.wantStatus, test.wantCode)
+			} else if w.Code != test.wantStatus {
+				t.Fatalf("status: got %d, want %d", w.Code, test.wantStatus)
+			}
+		})
+	}
+}
