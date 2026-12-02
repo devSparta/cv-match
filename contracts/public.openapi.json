@@ -2,58 +2,76 @@
   "openapi": "3.0.3",
   "info": {
     "title": "CV Match public API",
-    "version": "1.0.0",
-    "description": "Вход, текущий пользователь и выход. Сеанс хранится в памяти сервера один час."
+    "version": "1.1.0",
+    "description": "Авторизация и учебные резюме. Сеанс действует 1 час. Срок хранения резюме — 2 часа с загрузки, разбор его не продлевает. Просроченная запись недоступна с ответом 410; после удаления записи возвращается 404. Очистка при старте и раз в минуту, до 100 записей за проход. Только синтетические данные."
   },
   "servers": [
-    {
-      "url": "http://127.0.0.1:18080"
-    }
+    {"url": "http://127.0.0.1:18080"}
+  ],
+  "security": [
+    {"sessionCookie": []}
   ],
   "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Проверить готовность сервера и БД",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Сервер готов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": {
+                    "status": {"type": "string", "enum": ["ok"]}
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "БД недоступна. Код not_ready.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "login",
         "summary": "Войти и получить сеансовую cookie",
-        "description": "Email обрезается по краям. Тело ограничено 1 МиБ. Предыдущий сеанс из cookie при успешном входе удаляется.",
+        "description": "Тело до 1048576 байт. Email обрезается по краям. Не более 5 попыток в минуту с одного IP. При успехе предыдущий переданный сеанс удаляется.",
         "security": [],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LoginRequest"
-              }
+              "schema": {"$ref": "#/components/schemas/LoginRequest"}
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Успешный вход. Тело пустое. Cookie действует 3600 секунд.",
+            "description": "Вход выполнен. Тело пустое.",
             "headers": {
               "Set-Cookie": {
-                "description": "edu_session с Path=/, HttpOnly, SameSite=Lax и Max-Age=3600. В локальном HTTP-окружении без Secure.",
-                "schema": {
-                  "type": "string"
-                }
+                "description": "edu_session; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600. В локальном HTTP без Secure.",
+                "schema": {"type": "string"}
               }
             }
           },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/InvalidCredentials"
-          },
-          "413": {
-            "$ref": "#/components/responses/BodyTooLarge"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/InvalidCredentials"},
+          "413": {"$ref": "#/components/responses/LoginBodyTooLarge"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
     },
@@ -61,25 +79,16 @@
       "get": {
         "operationId": "me",
         "summary": "Получить ID текущего пользователя",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
         "responses": {
           "200": {
             "description": "Действующий сеанс",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CurrentUser"
-                }
+                "schema": {"$ref": "#/components/schemas/CurrentUser"}
               }
             }
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          }
+          "401": {"$ref": "#/components/responses/Unauthorized"}
         }
       }
     },
@@ -87,20 +96,192 @@
       "post": {
         "operationId": "logout",
         "summary": "Выйти и очистить cookie",
-        "description": "Удаляет переданный сеанс, если он существует. Повторный выход и выход без cookie также возвращают 204.",
+        "description": "Без cookie и при повторном выходе также возвращает 204.",
         "security": [],
         "responses": {
           "204": {
             "description": "Выход выполнен. Тело пустое.",
             "headers": {
               "Set-Cookie": {
-                "description": "Пустая edu_session с Path=/ и Max-Age=0 для удаления cookie.",
-                "schema": {
-                  "type": "string"
+                "description": "Пустая edu_session; Path=/; Max-Age=0.",
+                "schema": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resumes": {
+      "post": {
+        "operationId": "uploadResume",
+        "summary": "Загрузить один файл резюме",
+        "description": "Ровно одна часть multipart — файл в поле file, без дополнительных полей. Файл до 2097152 байт (2 МиБ), всё тело до 2162688 байт. Тип определяется по содержимому: text/plain, а не по расширению или заголовку клиента. Нулевой размер отклоняется. Полная проверка UTF-8 и текста выполняется методом parse; accepted ещё не означает parsed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file"],
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Текстовый файл до 2 МиБ; для успешного разбора нужен UTF-8.",
+                    "x-max-size-bytes": 2097152
+                  }
                 }
               }
             }
           }
+        },
+        "responses": {
+          "201": {
+            "description": "Файл сохранён и привязан к пользователю. Срок хранения — 2 часа.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/UploadResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "413": {"$ref": "#/components/responses/ResumeTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/UnprocessableResume"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/resumes/{resume_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ResumeId"}
+      ],
+      "get": {
+        "operationId": "getResume",
+        "summary": "Получить состояние своего резюме",
+        "responses": {
+          "200": {
+            "description": "Состояние и срок хранения; внутренний путь и текст не выдаются.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ResumeMetadata"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "410": {"$ref": "#/components/responses/ResumeUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteResume",
+        "summary": "Удалить своё резюме",
+        "description": "Удаляются файл и запись БД с извлечённым текстом. Можно удалить просроченное резюме. Если файл уже отсутствует, запись всё равно удаляется. Если самой записи нет, ответ 404. При ошибке БД после удаления файла запрос можно повторить.",
+        "responses": {
+          "204": {
+            "description": "Резюме удалено. Тело пустое.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/resumes/{resume_id}/parse": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ResumeId"}
+      ],
+      "post": {
+        "operationId": "parseResume",
+        "summary": "Извлечь текст из своего TXT",
+        "description": "Синхронно проверяет UTF-8 и отсутствие NUL, удаляет начальный BOM и пробелы по краям. Непустой текст сохраняется со статусом parsed. При отказе сохраняются rejected и понятная причина; старый текст очищается. При успехе старая причина очищается. Исходный файл сохраняется. Повторный разбор допустим и не продлевает срок хранения.",
+        "responses": {
+          "200": {
+            "description": "Текст извлечён",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ParseResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "410": {"$ref": "#/components/responses/ResumeUnavailable"},
+          "413": {"$ref": "#/components/responses/ResumeTooLarge"},
+          "422": {"$ref": "#/components/responses/UnprocessableResume"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/resumes/{resume_id}/file": {
+      "parameters": [
+        {"$ref": "#/components/parameters/ResumeId"}
+      ],
+      "get": {
+        "operationId": "downloadResume",
+        "summary": "Скачать свой исходный файл",
+        "description": "До истечения срока независимо от состояния разбора. Исходные байты, имя для скачивания resume.txt. Публичного прямого доступа к каталогу хранения нет.",
+        "responses": {
+          "200": {
+            "description": "Исходный файл",
+            "headers": {
+              "Content-Disposition": {"$ref": "#/components/headers/DownloadName"},
+              "Content-Length": {"$ref": "#/components/headers/DownloadLength"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {"type": "string", "format": "binary"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "410": {"$ref": "#/components/responses/ResumeUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "head": {
+        "operationId": "headResumeFile",
+        "summary": "Получить заголовки скачивания без файла",
+        "description": "Проверки доступа те же, что у GET. Content-Type application/octet-stream. Тело не передаётся, включая ответы с ошибкой.",
+        "responses": {
+          "200": {
+            "description": "Заголовки файла без тела",
+            "headers": {
+              "Content-Disposition": {"$ref": "#/components/headers/DownloadName"},
+              "Content-Length": {"$ref": "#/components/headers/DownloadLength"},
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            }
+          },
+          "400": {"description": "Некорректный ID"},
+          "401": {"description": "Нет действующего сеанса"},
+          "403": {"description": "Чужое резюме"},
+          "404": {"description": "Запись не найдена"},
+          "410": {"description": "Истёк срок или файл недоступен"},
+          "500": {"description": "Ошибка БД или хранилища"}
         }
       }
     }
@@ -113,30 +294,82 @@
         "name": "edu_session"
       }
     },
+    "parameters": {
+      "ResumeId": {
+        "name": "resume_id",
+        "in": "path",
+        "required": true,
+        "description": "Положительный ID резюме",
+        "schema": {"type": "integer", "format": "int64", "minimum": 1}
+      }
+    },
+    "headers": {
+      "NoStore": {
+        "description": "Запрет HTTP-кэширования",
+        "schema": {"type": "string", "enum": ["no-store"]}
+      },
+      "NoSniff": {
+        "description": "Защита при обработке MIME-типа браузером",
+        "schema": {"type": "string", "enum": ["nosniff"]}
+      },
+      "DownloadName": {
+        "description": "Предлагаемое имя файла",
+        "schema": {
+          "type": "string",
+          "example": "attachment; filename=\"resume.txt\""
+        }
+      },
+      "DownloadLength": {
+        "description": "Размер исходного файла в байтах; для HEAD размер соответствующего GET",
+        "schema": {"type": "integer", "format": "int64", "minimum": 0}
+      }
+    },
     "schemas": {
       "LoginRequest": {
         "type": "object",
         "required": ["email", "password"],
         "properties": {
-          "email": {
-            "type": "string",
-            "minLength": 1
-          },
-          "password": {
-            "type": "string",
-            "format": "password",
-            "minLength": 1
-          }
+          "email": {"type": "string", "minLength": 1},
+          "password": {"type": "string", "format": "password", "minLength": 1}
         }
       },
       "CurrentUser": {
         "type": "object",
         "required": ["user_id"],
         "properties": {
-          "user_id": {
+          "user_id": {"type": "string", "example": "1"}
+        }
+      },
+      "UploadResponse": {
+        "type": "object",
+        "required": ["resume_id", "status"],
+        "properties": {
+          "resume_id": {"type": "string", "example": "1"},
+          "status": {"type": "string", "enum": ["accepted"]}
+        }
+      },
+      "ParseResponse": {
+        "type": "object",
+        "required": ["resume_id", "status"],
+        "properties": {
+          "resume_id": {"type": "string", "example": "1"},
+          "status": {"type": "string", "enum": ["parsed"]}
+        }
+      },
+      "ResumeMetadata": {
+        "type": "object",
+        "required": ["resume_id", "status", "rejection_reason", "expires_at"],
+        "properties": {
+          "resume_id": {"type": "string", "example": "1"},
+          "status": {
             "type": "string",
-            "example": "1"
-          }
+            "enum": ["accepted", "parsed", "rejected"]
+          },
+          "rejection_reason": {
+            "type": "string",
+            "description": "Пустая строка, если причины отказа нет"
+          },
+          "expires_at": {"type": "string", "format": "date-time"}
         }
       },
       "ErrorResponse": {
@@ -147,12 +380,8 @@
             "type": "object",
             "required": ["code", "message"],
             "properties": {
-              "code": {
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              }
+              "code": {"type": "string"},
+              "message": {"type": "string"}
             }
           }
         }
@@ -160,62 +389,98 @@
     },
     "responses": {
       "BadRequest": {
-        "description": "Некорректное тело, JSON, отсутствующие поля или ошибка чтения cookie. Коды: invalid_body, invalid_json, invalid_credentials, invalid_cookie.",
+        "description": "Неверный запрос, ID, JSON, cookie или multipart. Коды: bad_request, invalid_body, invalid_json, invalid_credentials, invalid_cookie.",
         "content": {
           "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
           }
         }
       },
       "InvalidCredentials": {
-        "description": "Пользователь не найден или пароль неверный. Код: invalid_credentials.",
+        "description": "Пользователь не найден или пароль неверный. Одинаковый ответ invalid_credentials.",
         "content": {
           "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
           }
         }
       },
       "Unauthorized": {
-        "description": "Нет действующего сеанса. Код unauthorized — cookie отсутствует или токен неизвестен; session_expired — обнаружено истечение срока сеанса.",
+        "description": "Нет действующего сеанса. Коды unauthorized или session_expired.",
         "content": {
           "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
           }
         }
       },
-      "BodyTooLarge": {
-        "description": "Тело больше 1048576 байт. Код: body_too_large.",
+      "Forbidden": {
+        "description": "Резюме принадлежит другому пользователю. Код forbidden, включая чужую просроченную запись.",
         "content": {
           "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
           }
         }
       },
-      "InternalError": {
-        "description": "Ошибка БД или создания сеанса. Код: internal_error.",
+      "NotFound": {
+        "description": "Запись отсутствует. Код not_found.",
         "content": {
           "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+          }
+        }
+      },
+      "ResumeUnavailable": {
+        "description": "Истёк срок хранения (resume_expired), файл недоступен либо запись удалена во время операции (resume_unavailable).",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+          }
+        }
+      },
+      "LoginBodyTooLarge": {
+        "description": "Тело входа больше 1048576 байт. Код body_too_large.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+          }
+        }
+      },
+      "ResumeTooLarge": {
+        "description": "Файл больше 2097152 байт либо тело загрузки больше 2162688 байт. Код payload_too_large.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "description": "Содержимое не распознано как text/plain. Код unsupported_media_type.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+          }
+        }
+      },
+      "UnprocessableResume": {
+        "description": "Пустой загружаемый файл либо непригодный для разбора текст. Код unprocessable_entity с понятной причиной.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
           }
         }
       },
       "TooManyRequests": {
-        "description": "Превышен лимит: 5 запросов входа в минуту с одного IP. Код: rate_limited.",
+        "description": "Больше 5 запросов входа в минуту с одного IP. Код rate_limited.",
         "content": {
           "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Ошибка БД, сеанса или хранилища до начала передачи ответа. Код internal_error. После начала передачи файла ошибку нельзя заменить JSON-ответом.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
           }
         }
       }

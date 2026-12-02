@@ -30,11 +30,15 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?required}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
       SCORE_SOURCE: ${SCORE_SOURCE:-random-v1}
+      UPLOAD_DIR: /app/uploads
     ports:
       - "127.0.0.1:18080:8080"
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - resume_files:/app/uploads
 
 volumes:
   postgres_data:
+  resume_files:

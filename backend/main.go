@@ -22,6 +22,7 @@ type App struct {
 	DB           *sql.DB
 	Sessions     *Sessions
 	LoginLimiter *LoginLimiter
+	UploadDir    string
 }
 
 type User struct {
@@ -53,6 +54,7 @@ func openDB() (*sql.DB, error) {
 	db := stdlib.OpenDB(*config)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("database unavailable")
@@ -62,7 +64,10 @@ func openDB() (*sql.DB, error) {
 }
 
 func seed(db *sql.DB) error {
-	for _, email := range []string{"learner-a@example.invalid", "learner-b@example.invalid"} {
+	for _, email := range []string{
+		"learner-a@example.invalid",
+		"learner-b@example.invalid",
+	} {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return fmt.Errorf("interactive terminal required")
 		}
@@ -86,7 +91,8 @@ func seed(db *sql.DB) error {
 		}
 
 		_, err = db.Exec(`INSERT INTO users(email, password_hash) VALUES($1,$2)
-            ON CONFLICT(email) DO UPDATE SET password_hash=EXCLUDED.password_hash`, email, string(hash))
+			ON CONFLICT(email) DO UPDATE SET password_hash=EXCLUDED.password_hash`,
+			email, string(hash))
 		if err != nil {
 			return fmt.Errorf("seed failed")
 		}
@@ -98,7 +104,11 @@ func seed(db *sql.DB) error {
 func GetUserByEmail(ctx context.Context, db *sql.DB, user User) (string, string, error) {
 	var userId string
 	var hash string
-	err := db.QueryRowContext(ctx, "SELECT user_id, password_hash FROM users WHERE email = $1", user.Email).Scan(&userId, &hash)
+
+	err := db.QueryRowContext(ctx,
+		"SELECT user_id, password_hash FROM users WHERE email = $1",
+		user.Email).Scan(&userId, &hash)
+
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", fmt.Errorf("empty response: %w", err)
 	}
@@ -128,7 +138,9 @@ func main() {
 		DB:           db,
 		Sessions:     NewSessions(),
 		LoginLimiter: NewLoginLimiter(5, time.Minute),
+		UploadDir:    os.Getenv("UPLOAD_DIR"),
 	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -138,11 +150,18 @@ func main() {
 			writeError(w, 503, "not_ready", "Database unavailable")
 			return
 		}
+
 		writeJSON(w, 200, map[string]string{"status": "ok"})
 	})
+
 	mux.HandleFunc("POST /api/v1/auth/login", app.login)
 	mux.HandleFunc("GET /api/v1/me", app.me)
 	mux.HandleFunc("POST /api/v1/auth/logout", app.logout)
+	mux.HandleFunc("POST /api/v1/resumes", app.uploadResume)
+	mux.HandleFunc("GET /api/v1/resumes/{resume_id}", app.getResume)
+	mux.HandleFunc("POST /api/v1/resumes/{resume_id}/parse", app.parseResume)
+	mux.HandleFunc("GET /api/v1/resumes/{resume_id}/file", app.downloadResume)
+	mux.HandleFunc("DELETE /api/v1/resumes/{resume_id}", app.deleteResume)
 
 	server := &http.Server{
 		Addr:              ":8080",
@@ -152,15 +171,25 @@ func main() {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
 		syscall.SIGTERM,
 	)
-	defer stop()
+
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		app.runResumeCleanup(ctx)
+	}()
+
+	defer func() {
+		stop()
+		<-cleanupDone
+	}()
 
 	serverErr := make(chan error, 1)
-
 	go func() {
 		log.Printf("HTTP server starting on %s", server.Addr)
 		serverErr <- server.ListenAndServe()

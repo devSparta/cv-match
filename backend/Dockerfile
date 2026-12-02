@@ -9,5 +9,6 @@ FROM debian@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4
 WORKDIR /app
 COPY --from=build /out/api /app/api
 COPY --from=build /out/probe /usr/local/bin/probe
+RUN mkdir -p /app/uploads && chown 65532:65532 /app/uploads && chmod 700 /app/uploads
 USER 65532:65532
 ENTRYPOINT ["/app/api"]
