@@ -2,14 +2,18 @@
   "openapi": "3.0.3",
   "info": {
     "title": "CV Match public API",
-    "version": "1.1.0",
-    "description": "Авторизация и учебные резюме. Сеанс действует 1 час. Срок хранения резюме — 2 часа с загрузки, разбор его не продлевает. Просроченная запись недоступна с ответом 410; после удаления записи возвращается 404. Очистка при старте и раз в минуту, до 100 записей за проход. Только синтетические данные."
+    "version": "1.2.0",
+    "description": "Авторизация, учебные TXT-резюме и фоновый анализ. Cookie действует 1 час, резюме хранится 2 часа. Анализ выполняется учебной заглушкой: score=50, score_source=stub-v1. Один экземпляр бэкенда и один последовательный воркер. Только синтетические данные. Каждый запрос получает X-Request-ID; обычная ошибка содержит тот же request_id. Сохранённая ошибка задачи содержит request_id исходного POST, а заголовок GET — ID текущего опроса. GET-маршруты также принимают HEAD без тела ответа по HTTP. Неизвестный маршрут: 404 not_found; неверный метод: 405 method_not_allowed с Allow."
   },
   "servers": [
-    {"url": "http://127.0.0.1:18080"}
+    {
+      "url": "http://127.0.0.1:18080"
+    }
   ],
   "security": [
-    {"sessionCookie": []}
+    {
+      "sessionCookie": []
+    }
   ],
   "paths": {
     "/health": {
@@ -24,19 +28,47 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["status"],
+                  "required": [
+                    "status"
+                  ],
                   "properties": {
-                    "status": {"type": "string", "enum": ["ok"]}
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    }
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
             }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "503": {
             "description": "БД недоступна. Код not_ready.",
             "content": {
               "application/json": {
-                "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           }
@@ -53,7 +85,9 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": {"$ref": "#/components/schemas/LoginRequest"}
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
             }
           }
         },
@@ -63,15 +97,33 @@
             "headers": {
               "Set-Cookie": {
                 "description": "edu_session; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600. В локальном HTTP без Secure.",
-                "schema": {"type": "string"}
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
-          "400": {"$ref": "#/components/responses/BadRequest"},
-          "401": {"$ref": "#/components/responses/InvalidCredentials"},
-          "413": {"$ref": "#/components/responses/LoginBodyTooLarge"},
-          "429": {"$ref": "#/components/responses/TooManyRequests"},
-          "500": {"$ref": "#/components/responses/InternalError"}
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/InvalidCredentials"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/LoginBodyTooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       }
     },
@@ -84,11 +136,26 @@
             "description": "Действующий сеанс",
             "content": {
               "application/json": {
-                "schema": {"$ref": "#/components/schemas/CurrentUser"}
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentUser"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
         }
       }
     },
@@ -104,9 +171,20 @@
             "headers": {
               "Set-Cookie": {
                 "description": "Пустая edu_session; Path=/; Max-Age=0.",
-                "schema": {"type": "string"}
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           }
         }
       }
@@ -122,7 +200,9 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": ["file"],
+                "required": [
+                  "file"
+                ],
                 "additionalProperties": false,
                 "properties": {
                   "file": {
@@ -140,26 +220,50 @@
           "201": {
             "description": "Файл сохранён и привязан к пользователю. Срок хранения — 2 часа.",
             "headers": {
-              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             },
             "content": {
               "application/json": {
-                "schema": {"$ref": "#/components/schemas/UploadResponse"}
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResponse"
+                }
               }
             }
           },
-          "400": {"$ref": "#/components/responses/BadRequest"},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "413": {"$ref": "#/components/responses/ResumeTooLarge"},
-          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
-          "422": {"$ref": "#/components/responses/UnprocessableResume"},
-          "500": {"$ref": "#/components/responses/InternalError"}
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/ResumeTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableResume"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       }
     },
     "/api/v1/resumes/{resume_id}": {
       "parameters": [
-        {"$ref": "#/components/parameters/ResumeId"}
+        {
+          "$ref": "#/components/parameters/ResumeId"
+        }
       ],
       "get": {
         "operationId": "getResume",
@@ -168,44 +272,86 @@
           "200": {
             "description": "Состояние и срок хранения; внутренний путь и текст не выдаются.",
             "headers": {
-              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             },
             "content": {
               "application/json": {
-                "schema": {"$ref": "#/components/schemas/ResumeMetadata"}
+                "schema": {
+                  "$ref": "#/components/schemas/ResumeMetadata"
+                }
               }
             }
           },
-          "400": {"$ref": "#/components/responses/BadRequest"},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"},
-          "410": {"$ref": "#/components/responses/ResumeUnavailable"},
-          "500": {"$ref": "#/components/responses/InternalError"}
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "410": {
+            "$ref": "#/components/responses/ResumeUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       },
       "delete": {
         "operationId": "deleteResume",
         "summary": "Удалить своё резюме",
-        "description": "Удаляются файл и запись БД с извлечённым текстом. Можно удалить просроченное резюме. Если файл уже отсутствует, запись всё равно удаляется. Если самой записи нет, ответ 404. При ошибке БД после удаления файла запрос можно повторить.",
+        "description": "Удаляются файл и запись БД с извлечённым текстом. Можно удалить просроченное резюме. Если файл уже отсутствует, запись всё равно удаляется. Если самой записи нет, ответ 404. При ошибке БД после удаления файла запрос можно повторить. Все связанные analysis_jobs и их результаты удаляются каскадно.",
         "responses": {
           "204": {
             "description": "Резюме удалено. Тело пустое.",
             "headers": {
-              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
-          "400": {"$ref": "#/components/responses/BadRequest"},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"},
-          "500": {"$ref": "#/components/responses/InternalError"}
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       }
     },
     "/api/v1/resumes/{resume_id}/parse": {
       "parameters": [
-        {"$ref": "#/components/parameters/ResumeId"}
+        {
+          "$ref": "#/components/parameters/ResumeId"
+        }
       ],
       "post": {
         "operationId": "parseResume",
@@ -216,24 +362,55 @@
             "description": "Текст извлечён",
             "content": {
               "application/json": {
-                "schema": {"$ref": "#/components/schemas/ParseResponse"}
+                "schema": {
+                  "$ref": "#/components/schemas/ParseResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
-          "400": {"$ref": "#/components/responses/BadRequest"},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"},
-          "410": {"$ref": "#/components/responses/ResumeUnavailable"},
-          "413": {"$ref": "#/components/responses/ResumeTooLarge"},
-          "422": {"$ref": "#/components/responses/UnprocessableResume"},
-          "500": {"$ref": "#/components/responses/InternalError"}
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "410": {
+            "$ref": "#/components/responses/ResumeUnavailable"
+          },
+          "413": {
+            "$ref": "#/components/responses/ResumeTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableResume"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       }
     },
     "/api/v1/resumes/{resume_id}/file": {
       "parameters": [
-        {"$ref": "#/components/parameters/ResumeId"}
+        {
+          "$ref": "#/components/parameters/ResumeId"
+        }
       ],
       "get": {
         "operationId": "downloadResume",
@@ -243,23 +420,52 @@
           "200": {
             "description": "Исходный файл",
             "headers": {
-              "Content-Disposition": {"$ref": "#/components/headers/DownloadName"},
-              "Content-Length": {"$ref": "#/components/headers/DownloadLength"},
-              "Cache-Control": {"$ref": "#/components/headers/NoStore"},
-              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+              "Content-Disposition": {
+                "$ref": "#/components/headers/DownloadName"
+              },
+              "Content-Length": {
+                "$ref": "#/components/headers/DownloadLength"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             },
             "content": {
               "application/octet-stream": {
-                "schema": {"type": "string", "format": "binary"}
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
               }
             }
           },
-          "400": {"$ref": "#/components/responses/BadRequest"},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"},
-          "410": {"$ref": "#/components/responses/ResumeUnavailable"},
-          "500": {"$ref": "#/components/responses/InternalError"}
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "410": {
+            "$ref": "#/components/responses/ResumeUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       },
       "head": {
@@ -270,18 +476,280 @@
           "200": {
             "description": "Заголовки файла без тела",
             "headers": {
-              "Content-Disposition": {"$ref": "#/components/headers/DownloadName"},
-              "Content-Length": {"$ref": "#/components/headers/DownloadLength"},
-              "Cache-Control": {"$ref": "#/components/headers/NoStore"},
-              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+              "Content-Disposition": {
+                "$ref": "#/components/headers/DownloadName"
+              },
+              "Content-Length": {
+                "$ref": "#/components/headers/DownloadLength"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
-          "400": {"description": "Некорректный ID"},
-          "401": {"description": "Нет действующего сеанса"},
-          "403": {"description": "Чужое резюме"},
-          "404": {"description": "Запись не найдена"},
-          "410": {"description": "Истёк срок или файл недоступен"},
-          "500": {"description": "Ошибка БД или хранилища"}
+          "400": {
+            "description": "Некорректный ID",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "description": "Нет действующего сеанса",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "403": {
+            "description": "Чужое резюме",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "404": {
+            "description": "Запись не найдена",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "410": {
+            "description": "Истёк срок или файл недоступен",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка БД или хранилища",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analyses": {
+      "post": {
+        "operationId": "startAnalysis",
+        "summary": "Создать или получить фоновую задачу анализа",
+        "description": "Резюме должно принадлежать пользователю, иметь parsed, непустой извлечённый текст и неистёкший срок хранения. Тело JSON до 1048576 байт. Сервер не ждёт анализатор: сохраняет задачу и возвращает URL её состояния. Уникальность — (user_id, resume_id, SHA-256(strings.TrimSpace(vacancy_text))); повторы, включая уже failed, возвращают прежний ID, не запускают новую попытку. Регистр и пробелы внутри вакансии не нормализуются. Один воркер проверяет очередь раз в секунду. Бюджет обработки — 30 секунд после взятия задачи; ожидание очереди не ограничено и не входит в бюджет. Запрос воркера к БД — до 5 секунд. Финализация выполняется вне бюджета; при сбое БД повторяется. Рекомендуемый интервал GET — не менее 2 секунд, до done/failed. Истечение срока резюме отменяет анализ. При старте оставшиеся running становятся failed/analysis_interrupted; queued сохраняются. Несколько экземпляров бэкенда не поддерживаются.",
+        "x-analysis-timeout-seconds": 30,
+        "x-analysis-db-timeout-seconds": 5,
+        "x-poll-interval-seconds": 2,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisStartRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Такая задача уже завершена. Тот же job_id; результат или ошибка доступны методом состояния.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalysisSubmission"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "done",
+                            "failed"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Относительный URL состояния этой задачи; совпадает с status_url.",
+                "schema": {
+                  "type": "string",
+                  "example": "/api/v1/analyses/42"
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "202": {
+            "description": "Задача создана либо уже находится в очереди/выполняется.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalysisSubmission"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "queued",
+                            "running"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Относительный URL состояния этой задачи; совпадает с status_url.",
+                "schema": {
+                  "type": "string",
+                  "example": "/api/v1/analyses/42"
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/ResumeNotReady"
+          },
+          "410": {
+            "$ref": "#/components/responses/ResumeUnavailable"
+          },
+          "413": {
+            "$ref": "#/components/responses/AnalysisBodyTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidAnalysisInput"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/analyses/{job_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "get": {
+        "operationId": "getAnalysisStatus",
+        "summary": "Получить состояние и результат своей задачи",
+        "description": "Опрос не чаще одного раза в 2 секунды; остановиться при done/failed. Проверяются владелец задачи, владелец и срок хранения резюме. queued/running не содержат result, score_source или error; done содержит результат, failed — сохранённую ошибку. Ошибка самой задачи не является ошибкой этого GET: HTTP 200 и status=failed. В error.request_id сохранён ID исходного POST; X-Request-ID относится к текущему GET. До удаления просроченной записи — 410; после каскадного удаления задачи — 404. При удалении резюме удаляются все его задачи и результаты.",
+        "x-poll-interval-seconds": 2,
+        "responses": {
+          "200": {
+            "description": "Состояние получено. started_at/finished_at равны null до наступления соответствующего события.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisStatus"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "410": {
+            "$ref": "#/components/responses/ResumeUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       }
     }
@@ -300,17 +768,42 @@
         "in": "path",
         "required": true,
         "description": "Положительный ID резюме",
-        "schema": {"type": "integer", "format": "int64", "minimum": 1}
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        }
+      },
+      "JobId": {
+        "name": "job_id",
+        "in": "path",
+        "required": true,
+        "description": "Положительный ID задачи в диапазоне int64.",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        }
       }
     },
     "headers": {
       "NoStore": {
         "description": "Запрет HTTP-кэширования",
-        "schema": {"type": "string", "enum": ["no-store"]}
+        "schema": {
+          "type": "string",
+          "enum": [
+            "no-store"
+          ]
+        }
       },
       "NoSniff": {
         "description": "Защита при обработке MIME-типа браузером",
-        "schema": {"type": "string", "enum": ["nosniff"]}
+        "schema": {
+          "type": "string",
+          "enum": [
+            "nosniff"
+          ]
+        }
       },
       "DownloadName": {
         "description": "Предлагаемое имя файла",
@@ -321,68 +814,435 @@
       },
       "DownloadLength": {
         "description": "Размер исходного файла в байтах; для HEAD размер соответствующего GET",
-        "schema": {"type": "integer", "format": "int64", "minimum": 0}
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        }
+      },
+      "RequestId": {
+        "description": "Новый серверный ID этого HTTP-запроса, обычно 32 шестнадцатеричных символа. Клиентское значение не переиспользуется. Может отсутствовать при сбое генерации ID.",
+        "schema": {
+          "type": "string"
+        }
       }
     },
     "schemas": {
       "LoginRequest": {
         "type": "object",
-        "required": ["email", "password"],
+        "required": [
+          "email",
+          "password"
+        ],
         "properties": {
-          "email": {"type": "string", "minLength": 1},
-          "password": {"type": "string", "format": "password", "minLength": 1}
+          "email": {
+            "type": "string",
+            "minLength": 1
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 1
+          }
         }
       },
       "CurrentUser": {
         "type": "object",
-        "required": ["user_id"],
+        "required": [
+          "user_id"
+        ],
         "properties": {
-          "user_id": {"type": "string", "example": "1"}
+          "user_id": {
+            "type": "string",
+            "example": "1"
+          }
         }
       },
       "UploadResponse": {
         "type": "object",
-        "required": ["resume_id", "status"],
+        "required": [
+          "resume_id",
+          "status"
+        ],
         "properties": {
-          "resume_id": {"type": "string", "example": "1"},
-          "status": {"type": "string", "enum": ["accepted"]}
+          "resume_id": {
+            "type": "string",
+            "example": "1"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted"
+            ]
+          }
         }
       },
       "ParseResponse": {
         "type": "object",
-        "required": ["resume_id", "status"],
+        "required": [
+          "resume_id",
+          "status"
+        ],
         "properties": {
-          "resume_id": {"type": "string", "example": "1"},
-          "status": {"type": "string", "enum": ["parsed"]}
+          "resume_id": {
+            "type": "string",
+            "example": "1"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "parsed"
+            ]
+          }
         }
       },
       "ResumeMetadata": {
         "type": "object",
-        "required": ["resume_id", "status", "rejection_reason", "expires_at"],
+        "required": [
+          "resume_id",
+          "status",
+          "rejection_reason",
+          "expires_at"
+        ],
         "properties": {
-          "resume_id": {"type": "string", "example": "1"},
+          "resume_id": {
+            "type": "string",
+            "example": "1"
+          },
           "status": {
             "type": "string",
-            "enum": ["accepted", "parsed", "rejected"]
+            "enum": [
+              "accepted",
+              "parsed",
+              "rejected"
+            ]
           },
           "rejection_reason": {
             "type": "string",
             "description": "Пустая строка, если причины отказа нет"
           },
-          "expires_at": {"type": "string", "format": "date-time"}
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "ErrorResponse": {
         "type": "object",
-        "required": ["error"],
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false,
         "properties": {
           "error": {
-            "type": "object",
-            "required": ["code", "message"],
-            "properties": {
-              "code": {"type": "string"},
-              "message": {"type": "string"}
-            }
+            "$ref": "#/components/schemas/APIError"
+          }
+        }
+      },
+      "APIError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "bad_request",
+              "invalid_body",
+              "invalid_json",
+              "invalid_credentials",
+              "invalid_cookie",
+              "body_too_large",
+              "payload_too_large",
+              "unsupported_media_type",
+              "unprocessable_entity",
+              "unauthorized",
+              "session_expired",
+              "forbidden",
+              "not_found",
+              "method_not_allowed",
+              "resume_expired",
+              "resume_unavailable",
+              "resume_not_ready",
+              "resume_rejected",
+              "invalid_vacancy",
+              "rate_limited",
+              "internal_error",
+              "not_ready",
+              "analysis_interrupted",
+              "analysis_timeout",
+              "analysis_unavailable",
+              "analysis_failed",
+              "invalid_analysis_result"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Сообщение для пользователя без SQL, путей и внутренних деталей."
+          },
+          "field": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Имя поля запроса, если ошибка связана с ним. В остальных случаях свойство отсутствует."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "ID запроса для журналов. В обычной HTTP-ошибке совпадает с X-Request-ID; в сохранённой ошибке задачи — ID исходного POST. Может быть пустым только при сбое генерации ID.",
+            "example": "bc4b13fd1d7b4e14b18db381707b1e49"
+          }
+        }
+      },
+      "AnalysisStartRequest": {
+        "type": "object",
+        "required": [
+          "resume_id",
+          "vacancy_text"
+        ],
+        "properties": {
+          "resume_id": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "Положительный int64 ID своего разобранного резюме.",
+            "example": "12"
+          },
+          "vacancy_text": {
+            "type": "string",
+            "description": "После strings.TrimSpace: от 1 до 20000 Unicode-символов. Регистр и пробелы внутри текста сохраняются."
+          }
+        }
+      },
+      "AnalysisSubmission": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "status_url"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "example": "42"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ]
+          },
+          "status_url": {
+            "type": "string",
+            "example": "/api/v1/analyses/42"
+          }
+        }
+      },
+      "AnalysisResult": {
+        "type": "object",
+        "required": [
+          "score"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "example": 50
+          }
+        }
+      },
+      "AnalysisQueued": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "example": "42"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "AnalysisRunning": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "example": "42"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": false
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "AnalysisDone": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "result",
+          "score_source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "example": "42"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": false
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": false
+          },
+          "result": {
+            "$ref": "#/components/schemas/AnalysisResult"
+          },
+          "score_source": {
+            "type": "string",
+            "minLength": 1,
+            "example": "stub-v1"
+          }
+        }
+      },
+      "AnalysisFailed": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "error"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "example": "42"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "failed"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": false
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": false
+          },
+          "error": {
+            "$ref": "#/components/schemas/APIError"
+          }
+        }
+      },
+      "AnalysisStatus": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AnalysisQueued"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisRunning"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisDone"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisFailed"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "queued": "#/components/schemas/AnalysisQueued",
+            "running": "#/components/schemas/AnalysisRunning",
+            "done": "#/components/schemas/AnalysisDone",
+            "failed": "#/components/schemas/AnalysisFailed"
           }
         }
       }
@@ -392,7 +1252,17 @@
         "description": "Неверный запрос, ID, JSON, cookie или multipart. Коды: bad_request, invalid_body, invalid_json, invalid_credentials, invalid_cookie.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
@@ -400,7 +1270,17 @@
         "description": "Пользователь не найден или пароль неверный. Одинаковый ответ invalid_credentials.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
@@ -408,23 +1288,53 @@
         "description": "Нет действующего сеанса. Коды unauthorized или session_expired.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
       "Forbidden": {
-        "description": "Резюме принадлежит другому пользователю. Код forbidden, включая чужую просроченную запись.",
+        "description": "Запись принадлежит другому пользователю. Код forbidden, включая чужую просроченную запись.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
       "NotFound": {
-        "description": "Запись отсутствует. Код not_found.",
+        "description": "Запись задачи/резюме либо маршрут отсутствует. Код not_found.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
@@ -432,7 +1342,17 @@
         "description": "Истёк срок хранения (resume_expired), файл недоступен либо запись удалена во время операции (resume_unavailable).",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
@@ -440,7 +1360,17 @@
         "description": "Тело входа больше 1048576 байт. Код body_too_large.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
@@ -448,7 +1378,17 @@
         "description": "Файл больше 2097152 байт либо тело загрузки больше 2162688 байт. Код payload_too_large.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
@@ -456,7 +1396,17 @@
         "description": "Содержимое не распознано как text/plain. Код unsupported_media_type.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
@@ -464,7 +1414,17 @@
         "description": "Пустой загружаемый файл либо непригодный для разбора текст. Код unprocessable_entity с понятной причиной.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
@@ -472,7 +1432,17 @@
         "description": "Больше 5 запросов входа в минуту с одного IP. Код rate_limited.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       },
@@ -480,7 +1450,95 @@
         "description": "Ошибка БД, сеанса или хранилища до начала передачи ответа. Код internal_error. После начала передачи файла ошибку нельзя заменить JSON-ответом.",
         "content": {
           "application/json": {
-            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "Метод не поддерживается для этого маршрута. Код method_not_allowed. Заголовок Allow перечисляет поддерживаемые методы.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "Allow": {
+            "schema": {
+              "type": "string"
+            },
+            "description": "Разрешённые методы, например GET, HEAD."
+          },
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "AnalysisBodyTooLarge": {
+        "description": "Тело JSON больше 1048576 байт. Код body_too_large.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "ResumeNotReady": {
+        "description": "Резюме ещё не разобрано: accepted. Код resume_not_ready, field=resume_id.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "InvalidAnalysisInput": {
+        "description": "Код invalid_vacancy с field=vacancy_text: после обрезки по краям длина не в диапазоне 1–20000 Unicode-символов. Либо unprocessable_entity с field=resume_id: резюме отклонено или не содержит текста.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       }

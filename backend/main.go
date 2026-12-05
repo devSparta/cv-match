@@ -23,6 +23,7 @@ type App struct {
 	Sessions     *Sessions
 	LoginLimiter *LoginLimiter
 	UploadDir    string
+	Analyzer     Analyzer
 }
 
 type User struct {
@@ -139,6 +140,9 @@ func main() {
 		Sessions:     NewSessions(),
 		LoginLimiter: NewLoginLimiter(5, time.Minute),
 		UploadDir:    os.Getenv("UPLOAD_DIR"),
+		Analyzer: &StubAnalyzer{
+			Delay: time.Second,
+		},
 	}
 
 	mux := http.NewServeMux()
@@ -147,7 +151,7 @@ func main() {
 		defer cancel()
 
 		if app.DB.PingContext(ctx) != nil {
-			writeError(w, 503, "not_ready", "Database unavailable")
+			writeError(w, r, 503, "not_ready", "Database unavailable", "")
 			return
 		}
 
@@ -162,10 +166,12 @@ func main() {
 	mux.HandleFunc("POST /api/v1/resumes/{resume_id}/parse", app.parseResume)
 	mux.HandleFunc("GET /api/v1/resumes/{resume_id}/file", app.downloadResume)
 	mux.HandleFunc("DELETE /api/v1/resumes/{resume_id}", app.deleteResume)
+	mux.HandleFunc("POST /api/v1/analyses", app.startAnalysis)
+	mux.HandleFunc("GET /api/v1/analyses/{job_id}", app.getAnalysisStatus)
 
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           mux,
+		Handler:           withRequestID(withRoutingErrors(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -184,8 +190,15 @@ func main() {
 		app.runResumeCleanup(ctx)
 	}()
 
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		app.runAnalysisWorker(ctx)
+	}()
+
 	defer func() {
 		stop()
+		<-workerDone
 		<-cleanupDone
 	}()
 

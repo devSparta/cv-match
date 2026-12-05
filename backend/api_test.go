@@ -47,7 +47,7 @@ func makeTestRequest(handler http.HandlerFunc, method string, path string, body 
 	}
 
 	w := httptest.NewRecorder()
-	handler(w, req)
+	withRequestID(handler).ServeHTTP(w, req)
 
 	return w
 }
@@ -70,6 +70,7 @@ func getSessionCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 
 func checkAPIError(t *testing.T, w *httptest.ResponseRecorder, status int, code string) {
 	t.Helper()
+	checkPublicResponse(t, w.Body.Bytes(), "ErrorResponse")
 
 	if w.Code != status {
 		t.Fatalf("status: got %d, want %d", w.Code, status)
@@ -83,8 +84,9 @@ func checkAPIError(t *testing.T, w *httptest.ResponseRecorder, status int, code 
 
 	var body struct {
 		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
+			Code      string `json:"code"`
+			Message   string `json:"message"`
+			RequestID string `json:"request_id"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
@@ -92,6 +94,39 @@ func checkAPIError(t *testing.T, w *httptest.ResponseRecorder, status int, code 
 	}
 	if body.Error.Code != code || body.Error.Message == "" {
 		t.Fatalf("unexpected error code or empty message: %s", body.Error.Code)
+	}
+	if body.Error.RequestID != checkRequestID(t, w) {
+		t.Fatal("error request_id must match X-Request-ID")
+	}
+}
+
+func checkAPIErrorField(t *testing.T, w *httptest.ResponseRecorder, expected string) {
+	t.Helper()
+
+	var body struct {
+		Error map[string]json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+
+	value, exists := body.Error["field"]
+	if expected == "" {
+		if exists {
+			t.Fatal("field must be omitted for a general error")
+		}
+		return
+	}
+	if !exists {
+		t.Fatal("error field is missing")
+	}
+
+	var field string
+	if err := json.Unmarshal(value, &field); err != nil {
+		t.Fatal(err)
+	}
+	if field != expected {
+		t.Fatalf("field: got %q, want %q", field, expected)
 	}
 }
 
@@ -113,6 +148,7 @@ func TestAuthLifecycle(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("login status: got %d", w.Code)
 	}
+	checkRequestID(t, w)
 
 	cookie := getSessionCookie(t, w)
 	if cookie.Value == "" || cookie.MaxAge != 3600 {
@@ -134,6 +170,7 @@ func TestAuthLifecycle(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("me status: got %d", w.Code)
 	}
+	checkRequestID(t, w)
 	var user struct {
 		UserID string `json:"user_id"`
 	}
@@ -148,6 +185,7 @@ func TestAuthLifecycle(t *testing.T) {
 	if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
 		t.Fatal("logout must return 204 with an empty body")
 	}
+	checkRequestID(t, w)
 	cleared := getSessionCookie(t, w)
 	if cleared.Value != "" || cleared.MaxAge >= 0 || cleared.Path != cookie.Path {
 		t.Fatal("session cookie was not cleared")
@@ -239,6 +277,7 @@ func TestLoginErrors(t *testing.T) {
 
 			w := makeTestRequest(app.login, http.MethodPost, "/api/v1/auth/login", test.body, nil)
 			checkAPIError(t, w, test.wantStatus, test.wantCode)
+			checkAPIErrorField(t, w, "")
 
 			if w.Header().Get("Set-Cookie") != "" {
 				t.Fatal("failed login must not issue a cookie")
@@ -286,6 +325,7 @@ func TestMeUnauthorized(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			w := makeTestRequest(app.me, http.MethodGet, "/api/v1/me", "", test.cookie)
 			checkAPIError(t, w, http.StatusUnauthorized, test.wantCode)
+			checkAPIErrorField(t, w, "")
 		})
 	}
 }
@@ -300,6 +340,7 @@ func TestLogoutWithoutCookie(t *testing.T) {
 		if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
 			t.Fatal("repeated logout must return 204 with an empty body")
 		}
+		checkRequestID(t, w)
 
 		cookie := getSessionCookie(t, w)
 		if cookie.Value != "" || cookie.MaxAge >= 0 {
@@ -393,6 +434,56 @@ func TestRequireOwner(t *testing.T) {
 			} else if w.Code != test.wantStatus {
 				t.Fatalf("status: got %d, want %d", w.Code, test.wantStatus)
 			}
+			checkRequestID(t, w)
 		})
+	}
+}
+
+func TestLoginInvalidCredentialsSamePublicError(t *testing.T) {
+	app, mock := newTestApp(t)
+	hash, err := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var previous struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		Field   string `json:"field"`
+	}
+	previousID := ""
+	for attempt := 0; attempt < 2; attempt++ {
+		rows := sqlmock.NewRows([]string{"user_id", "password_hash"})
+		if attempt == 0 {
+			rows.AddRow("1", string(hash))
+		}
+		mock.ExpectQuery(testUserQuery).WithArgs(testEmail).WillReturnRows(rows)
+		w := makeTestRequest(app.login, http.MethodPost, "/api/v1/auth/login",
+			`{"email":"learner-a@example.invalid","password":"wrong-password"}`, nil)
+		checkAPIError(t, w, http.StatusUnauthorized, "invalid_credentials")
+		checkAPIErrorField(t, w, "")
+
+		var body struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+				Field   string `json:"field"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		id := checkRequestID(t, w)
+		if attempt == 0 {
+			previous = body.Error
+			previousID = id
+		} else {
+			if body.Error != previous {
+				t.Fatal("wrong password and unknown user must have the same public error")
+			}
+			if id == previousID {
+				t.Fatal("separate requests must have different request IDs")
+			}
+		}
 	}
 }

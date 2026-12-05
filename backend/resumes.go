@@ -30,54 +30,54 @@ func (app *App) uploadResume(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := r.MultipartReader()
 	if err != nil {
-		writeUploadReadError(w, err)
+		writeUploadReadError(w, r, err)
 		return
 	}
 
 	part, err := reader.NextPart()
 	if err != nil && err != io.EOF {
-		writeUploadReadError(w, err)
+		writeUploadReadError(w, r, err)
 		return
 	}
 
 	if err == io.EOF {
-		writeError(w, http.StatusBadRequest, "bad_request", "Прикрепите файл")
+		writeError(w, r, http.StatusBadRequest, "bad_request", "Прикрепите файл", "file")
 		return
 	}
 
 	if part.FormName() != "file" || part.FileName() == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "Ожидается один файл в поле file")
+		writeError(w, r, http.StatusBadRequest, "bad_request", "Ожидается один файл в поле file", "file")
 		return
 	}
 
 	file := bufio.NewReader(part)
 	filePrefix512, err := file.Peek(512)
 	if err != nil && err != io.EOF {
-		writeUploadReadError(w, err)
+		writeUploadReadError(w, r, err)
 		return
 	}
 
 	if len(filePrefix512) == 0 {
-		writeError(w, http.StatusUnprocessableEntity, "unprocessable_entity", "Файл пуст")
+		writeError(w, r, http.StatusUnprocessableEntity, "unprocessable_entity", "Файл пуст", "file")
 		return
 	}
 
 	mType, _, err := mime.ParseMediaType(http.DetectContentType(filePrefix512))
 	if err != nil || mType != "text/plain" {
-		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type",
-			"Неподдерживаемый тип файла")
+		writeError(w, r, http.StatusUnsupportedMediaType, "unsupported_media_type",
+			"Неподдерживаемый тип файла", "file")
 		return
 	}
 
 	if app.UploadDir == "" {
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"Хранилище файлов не настроено")
+		writeError(w, r, http.StatusInternalServerError, "internal_error",
+			"Хранилище файлов не настроено", "")
 		return
 	}
 
 	dstFile, err := os.CreateTemp(app.UploadDir, "upload-*.txt")
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Ошибка обработки файла")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка обработки файла", "")
 		return
 	}
 
@@ -87,7 +87,7 @@ func (app *App) uploadResume(w http.ResponseWriter, r *http.Request) {
 
 	written, err := io.Copy(dst, io.LimitReader(file, maxResumeSize+1))
 	if written > maxResumeSize {
-		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Слишком большой файл")
+		writeError(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "Слишком большой файл", "file")
 		dstFile.Close()
 		os.Remove(dstFile.Name())
 		return
@@ -96,9 +96,9 @@ func (app *App) uploadResume(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Не удалось сохранить файл")
+			writeError(w, r, http.StatusInternalServerError, "internal_error", "Не удалось сохранить файл", "")
 		} else {
-			writeUploadReadError(w, err)
+			writeUploadReadError(w, r, err)
 		}
 
 		dstFile.Close()
@@ -108,9 +108,9 @@ func (app *App) uploadResume(w http.ResponseWriter, r *http.Request) {
 
 	if _, err = reader.NextPart(); err != io.EOF {
 		if err == nil {
-			writeError(w, http.StatusBadRequest, "bad_request", "Ожидается только один файл в поле file")
+			writeError(w, r, http.StatusBadRequest, "bad_request", "Ожидается только один файл в поле file", "file")
 		} else {
-			writeUploadReadError(w, err)
+			writeUploadReadError(w, r, err)
 		}
 
 		dstFile.Close()
@@ -119,7 +119,7 @@ func (app *App) uploadResume(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err = dstFile.Close(); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Ошибка закрытия файла")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка закрытия файла", "")
 		os.Remove(dstFile.Name())
 		return
 	}
@@ -135,14 +135,14 @@ func (app *App) uploadResume(w http.ResponseWriter, r *http.Request) {
 	row := app.DB.QueryRowContext(r.Context(), query, userId, dstFile.Name(), "accepted", time.Now().Add(resumeTTL))
 	err = row.Scan(&resume_id, &status)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Ошибка базы данных")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка базы данных", "")
 		os.Remove(dstFile.Name())
 		return
 	}
 
 	if status != "accepted" {
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"Ошибка базы данных: файл не принят")
+		writeError(w, r, http.StatusInternalServerError, "internal_error",
+			"Ошибка базы данных: файл не принят", "")
 		os.Remove(dstFile.Name())
 		return
 	}
@@ -161,7 +161,7 @@ func (app *App) getResume(w http.ResponseWriter, r *http.Request) {
 
 	resumeId, err := strconv.ParseInt(r.PathValue("resume_id"), 10, 64)
 	if err != nil || resumeId <= 0 {
-		writeError(w, http.StatusBadRequest, "bad_request", "Некорректный ID резюме")
+		writeError(w, r, http.StatusBadRequest, "bad_request", "Некорректный ID резюме", "resume_id")
 		return
 	}
 
@@ -178,21 +178,21 @@ func (app *App) getResume(w http.ResponseWriter, r *http.Request) {
 	err = row.Scan(&ownerId, &status, &rejectionReason, &expiresAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "not_found", "Резюме не найдено")
+			writeError(w, r, http.StatusNotFound, "not_found", "Резюме не найдено", "")
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "internal_error", "Ошибка базы данных")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка базы данных", "")
 		return
 	}
 
 	if ownerId != userId {
-		writeError(w, http.StatusForbidden, "forbidden", "Нет доступа к чужому резюме")
+		writeError(w, r, http.StatusForbidden, "forbidden", "Нет доступа к чужому резюме", "")
 		return
 	}
 
 	if !expiresAt.After(time.Now()) {
-		writeError(w, http.StatusGone, "resume_expired", "Срок хранения резюме истёк. Загрузите файл заново")
+		writeError(w, r, http.StatusGone, "resume_expired", "Срок хранения резюме истёк. Загрузите файл заново", "")
 		return
 	}
 
@@ -212,7 +212,7 @@ func (app *App) parseResume(w http.ResponseWriter, r *http.Request) {
 
 	resumeId, err := strconv.ParseInt(r.PathValue("resume_id"), 10, 64)
 	if err != nil || resumeId <= 0 {
-		writeError(w, http.StatusBadRequest, "bad_request", "Некорректный ID резюме")
+		writeError(w, r, http.StatusBadRequest, "bad_request", "Некорректный ID резюме", "resume_id")
 		return
 	}
 
@@ -226,33 +226,33 @@ func (app *App) parseResume(w http.ResponseWriter, r *http.Request) {
 	row := app.DB.QueryRowContext(r.Context(), query, resumeId)
 	if err = row.Scan(&ownerId, &storageName, &expiresAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "not_found", "Резюме не найдено")
+			writeError(w, r, http.StatusNotFound, "not_found", "Резюме не найдено", "")
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "internal_error", "Ошибка базы данных")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка базы данных", "")
 		return
 	}
 
 	if ownerId != userId {
-		writeError(w, http.StatusForbidden, "forbidden", "Нет доступа к чужому резюме")
+		writeError(w, r, http.StatusForbidden, "forbidden", "Нет доступа к чужому резюме", "")
 		return
 	}
 
 	if !expiresAt.After(time.Now()) {
-		writeError(w, http.StatusGone, "resume_expired", "Срок хранения резюме истёк. Загрузите файл заново")
+		writeError(w, r, http.StatusGone, "resume_expired", "Срок хранения резюме истёк. Загрузите файл заново", "")
 		return
 	}
 
 	file, err := os.Open(storageName)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			writeError(w, http.StatusGone, "resume_unavailable", "Файл резюме больше недоступен. Загрузите его заново")
+			writeError(w, r, http.StatusGone, "resume_unavailable", "Файл резюме больше недоступен. Загрузите его заново", "")
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"Не удалось открыть файл")
+		writeError(w, r, http.StatusInternalServerError, "internal_error",
+			"Не удалось открыть файл", "")
 		return
 	}
 
@@ -260,8 +260,8 @@ func (app *App) parseResume(w http.ResponseWriter, r *http.Request) {
 	closeErr := file.Close()
 
 	if readErr != nil || closeErr != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"Не удалось прочитать файл")
+		writeError(w, r, http.StatusInternalServerError, "internal_error",
+			"Не удалось прочитать файл", "")
 		return
 	}
 
@@ -308,18 +308,18 @@ func (app *App) parseResume(w http.ResponseWriter, r *http.Request) {
 
 	if err = row.Scan(&savedId); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusGone, "resume_unavailable",
-				"Резюме удалено или срок хранения истёк. Загрузите файл заново")
+			writeError(w, r, http.StatusGone, "resume_unavailable",
+				"Резюме удалено или срок хранения истёк. Загрузите файл заново", "")
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "internal_error",
-			"Ошибка базы данных")
+		writeError(w, r, http.StatusInternalServerError, "internal_error",
+			"Ошибка базы данных", "")
 		return
 	}
 
 	if reason != "" {
-		writeError(w, errorStatus, errorCode, reason)
+		writeError(w, r, errorStatus, errorCode, reason, "")
 		return
 	}
 
@@ -337,7 +337,7 @@ func (app *App) downloadResume(w http.ResponseWriter, r *http.Request) {
 
 	resumeId, err := strconv.ParseInt(r.PathValue("resume_id"), 10, 64)
 	if err != nil || resumeId <= 0 {
-		writeError(w, http.StatusBadRequest, "bad_request", "Некорректный ID резюме")
+		writeError(w, r, http.StatusBadRequest, "bad_request", "Некорректный ID резюме", "resume_id")
 		return
 	}
 
@@ -351,32 +351,32 @@ func (app *App) downloadResume(w http.ResponseWriter, r *http.Request) {
 	row := app.DB.QueryRowContext(r.Context(), query, resumeId)
 	if err = row.Scan(&ownerId, &storageName, &expiresAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "not_found", "Резюме не найдено")
+			writeError(w, r, http.StatusNotFound, "not_found", "Резюме не найдено", "")
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "internal_error", "Ошибка базы данных")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка базы данных", "")
 		return
 	}
 
 	if ownerId != userId {
-		writeError(w, http.StatusForbidden, "forbidden", "Нет доступа к чужому резюме")
+		writeError(w, r, http.StatusForbidden, "forbidden", "Нет доступа к чужому резюме", "")
 		return
 	}
 
 	if !expiresAt.After(time.Now()) {
-		writeError(w, http.StatusGone, "resume_expired", "Срок хранения резюме истёк. Загрузите файл заново")
+		writeError(w, r, http.StatusGone, "resume_expired", "Срок хранения резюме истёк. Загрузите файл заново", "")
 		return
 	}
 
 	file, err := os.Open(storageName)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			writeError(w, http.StatusGone, "resume_unavailable", "Файл резюме больше недоступен. Загрузите его заново")
+			writeError(w, r, http.StatusGone, "resume_unavailable", "Файл резюме больше недоступен. Загрузите его заново", "")
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "internal_error", "Не удалось открыть файл")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Не удалось открыть файл", "")
 		return
 	}
 
@@ -386,7 +386,7 @@ func (app *App) downloadResume(w http.ResponseWriter, r *http.Request) {
 			log.Printf("close resume %d: %v", resumeId, closeErr)
 		}
 
-		writeError(w, http.StatusInternalServerError, "internal_error", "Не удалось прочитать файл")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Не удалось прочитать файл", "")
 		return
 	}
 
@@ -420,7 +420,7 @@ func (app *App) deleteResume(w http.ResponseWriter, r *http.Request) {
 
 	resumeId, err := strconv.ParseInt(r.PathValue("resume_id"), 10, 64)
 	if err != nil || resumeId <= 0 {
-		writeError(w, http.StatusBadRequest, "bad_request", "Некорректный ID резюме")
+		writeError(w, r, http.StatusBadRequest, "bad_request", "Некорректный ID резюме", "resume_id")
 		return
 	}
 
@@ -433,16 +433,16 @@ func (app *App) deleteResume(w http.ResponseWriter, r *http.Request) {
 	row := app.DB.QueryRowContext(r.Context(), query, resumeId)
 	if err = row.Scan(&ownerId, &storageName); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "not_found", "Резюме не найдено")
+			writeError(w, r, http.StatusNotFound, "not_found", "Резюме не найдено", "")
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "internal_error", "Ошибка базы данных")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка базы данных", "")
 		return
 	}
 
 	if ownerId != userId {
-		writeError(w, http.StatusForbidden, "forbidden", "Нет доступа к чужому резюме")
+		writeError(w, r, http.StatusForbidden, "forbidden", "Нет доступа к чужому резюме", "")
 		return
 	}
 
@@ -450,7 +450,7 @@ func (app *App) deleteResume(w http.ResponseWriter, r *http.Request) {
 		!errors.Is(err, os.ErrNotExist) {
 		log.Printf("remove resume %d: %v", resumeId, err)
 
-		writeError(w, http.StatusInternalServerError, "internal_error", "Не удалось удалить файл. Повторите попытку")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Не удалось удалить файл. Повторите попытку", "")
 		return
 	}
 
@@ -459,7 +459,7 @@ func (app *App) deleteResume(w http.ResponseWriter, r *http.Request) {
 
 	if _, err = app.DB.ExecContext(r.Context(), query,
 		resumeId, userId); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Ошибка базы данных. Повторите удаление")
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка базы данных. Повторите удаление", "")
 		return
 	}
 
@@ -467,14 +467,14 @@ func (app *App) deleteResume(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func writeUploadReadError(w http.ResponseWriter, err error) {
+func writeUploadReadError(w http.ResponseWriter, r *http.Request, err error) {
 	var sizeErr *http.MaxBytesError
 	if errors.As(err, &sizeErr) {
-		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large",
-			"Слишком большой запрос загрузки")
+		writeError(w, r, http.StatusRequestEntityTooLarge, "payload_too_large",
+			"Слишком большой запрос загрузки", "file")
 		return
 	}
 
-	writeError(w, http.StatusBadRequest, "bad_request",
-		"Некорректный запрос загрузки")
+	writeError(w, r, http.StatusBadRequest, "bad_request",
+		"Некорректный запрос загрузки", "file")
 }

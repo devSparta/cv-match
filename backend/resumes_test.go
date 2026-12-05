@@ -95,7 +95,8 @@ func resumeRequest(t *testing.T, app *App, method string, path string, body io.R
 	}
 
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, r)
+	withRequestID(mux).ServeHTTP(w, r)
+	checkRequestID(t, w)
 	return w
 }
 
@@ -281,6 +282,11 @@ func TestUploadErrors(t *testing.T) {
 				bytes.NewReader(body), contentType, "1")
 
 			checkAPIError(t, w, test.want, test.code)
+			field := "file"
+			if test.dbFailure {
+				field = ""
+			}
+			checkAPIErrorField(t, w, field)
 			assertNoResumeFiles(t, app.UploadDir)
 		})
 	}
@@ -382,6 +388,11 @@ func TestResumeAccess(t *testing.T) {
 
 				w := resumeRequest(t, app, operation.method, path, nil, "", test.user)
 				checkAPIError(t, w, test.want, test.code)
+				field := ""
+				if test.want == http.StatusBadRequest {
+					field = "resume_id"
+				}
+				checkAPIErrorField(t, w, field)
 			})
 		}
 	}
@@ -389,6 +400,7 @@ func TestResumeAccess(t *testing.T) {
 	app, _ := newTestApp(t)
 	w := resumeRequest(t, app, "POST", "/api/v1/resumes", nil, "", "")
 	checkAPIError(t, w, 401, "unauthorized")
+	checkAPIErrorField(t, w, "")
 }
 
 func TestParseRejectedContent(t *testing.T) {
