@@ -1,24 +1,31 @@
 # Backend
 
-Go-сервис авторизации и работы с учебными резюме.
+Go-сервис авторизации, работы с резюме и фонового анализа.
 
-- `main.go` — запуск, подключение к БД, seed, маршруты и завершение сервера.
-- `api.go` — вход, текущий пользователь, выход и проверка сеанса.
-- `support.go` — сеансы, cookie и JSON-ответы.
-- `login_limiter.go` — ограничение попыток входа.
-- `resumes.go` — загрузка, состояние, разбор, скачивание и удаление резюме.
-- `resume_cleanup.go` — очистка просроченных файлов и записей БД.
-- `migrations/001_schema.sql` — таблицы пользователей и анализов.
-- `migrations/002_resumes.sql` — таблица резюме.
-- `api_test.go`, `support_test.go`, `resumes_test.go` — автоматические тесты.
+| Каталог | Назначение |
+| --- | --- |
+| `cmd/api` | Точка запуска |
+| `cmd/probe` | Проверка готовности |
+| `internal/app` | Сборка приложения и завершение работы |
+| `internal/httpapi` | HTTP API и middleware |
+| `internal/auth` | Сеансы, обновление токенов, ограничение входа |
+| `internal/analysis` | Хранение задач, воркер, анализатор |
+| `internal/document` | TXT, DOCX и PDF с текстовым слоем |
+| `internal/database` | PostgreSQL и подготовка учебных пользователей |
+| `internal/requestid` | Request ID в context |
+| `migrations` | Схема БД |
 
-Тесты из этого каталога:
+Тесты находятся рядом с кодом. Из этого каталога:
 
 ```bash
-go test ./... -count=1 -v
+go test ./... -count=1
+go build ./cmd/api
 ```
 
-Docker для этих тестов не требуется. Запуск через Compose, применение
-миграций, подготовка пользователей и ручная проверка API описаны
-в [корневом README](../README.md). Контракт API —
-[`contracts/public.openapi.json`](../contracts/public.openapi.json).
+PDF разбирается утилитами Poppler `pdfinfo` и `pdftotext`, установленными в Docker-образе.
+Сборка Docker запускает тесты document с настоящим Poppler.
+Для локального запуска PDF-теста обе утилиты должны быть доступны для запуска через PATH.
+Без них только `TestPDFPopplerIntegration` пропускается явно.
+
+Запуск через Compose, миграции и ручные проверки описаны в [корневом README](../README.md).
+Контракт API: [public.openapi.json](../contracts/public.openapi.json).

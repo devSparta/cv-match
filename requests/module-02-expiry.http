@@ -1,0 +1,205 @@
+### E1 Отдельный вход для проверки срока — запустить один раз
+# @no-cookie-jar
+# @no-log
+< {%
+const password = request.environment.get("passwordA");
+
+if (
+    typeof password !== "string" ||
+    password.length === 0 ||
+    password.startsWith("SET_")
+) {
+    throw new Error("Заполните passwordA в http-client.private.env.json");
+}
+
+request.variables.set("authJson", JSON.stringify({
+    email: request.environment.get("learnerA"),
+    password: password
+}));
+%}
+
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+Cookie: edu_session=; edu_refresh=
+
+{{authJson}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+const cookieHeaders = response.headers.valuesOf("Set-Cookie");
+
+function cookieHeader(name) {
+    const found = cookieHeaders.find(function (value) {
+        return value.startsWith(name + "=");
+    });
+    client.assert(!!found, "Нет cookie " + name);
+
+    return found;
+}
+
+function cookieValue(name) {
+    return cookieHeader(name).split(";")[0].slice(name.length + 1);
+}
+
+if (response.status === 200) {
+    const access = cookieValue("edu_session");
+    const refresh = cookieValue("edu_refresh");
+    const deadline = (/Expires=([^;]+)/i.exec(cookieHeader("edu_refresh")) || [])[1];
+
+    client.assert(!!access && !!refresh && access !== refresh, "Ожидалась пара разных токенов");
+
+    client.global.set("cvRefreshDeadlineExpiry", deadline);
+    client.global.set("cvAccessExpiry", access);
+    client.global.set("cvRefreshExpiry", refresh);
+}
+
+if (response.status === 200) {
+    const accessHeader = cookieHeader("edu_session");
+    const maxAge = Number((/Max-Age=(\d+)/i.exec(accessHeader) || [])[1]);
+
+    client.assert(maxAge > 0, "Нет срока access-cookie");
+
+    client.global.set("cvExpiryAfter", String(Date.now() + (maxAge + 2) * 1000));
+    client.log(
+        "Следующий запрос выполняйте после " + new Date(Number(client.global.get("cvExpiryAfter"))).toLocaleString()
+    );
+}
+%}
+
+### E2 Истёкший access — выполнить после часа ожидания
+# @no-cookie-jar
+# @no-log
+< {%
+const after = Number(client.global.get("cvExpiryAfter"));
+
+if (!Number.isFinite(after) || after <= 0 || Date.now() < after) {
+    throw new Error("Сначала выполните E1 и дождитесь окончания часа; не перезапускайте backend");
+}
+%}
+
+GET {{baseUrl}}/api/v1/me
+Cookie: edu_session={{cvAccessExpiry}}
+
+> {%
+client.test("HTTP 401", function () {
+    client.assert(response.status === 401, "Ожидался HTTP 401, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "session_expired", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### E3 Refresh после истечения access
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/auth/refresh
+Cookie: edu_refresh={{cvRefreshExpiry}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+const cookieHeaders = response.headers.valuesOf("Set-Cookie");
+
+function cookieHeader(name) {
+    const found = cookieHeaders.find(function (value) {
+        return value.startsWith(name + "=");
+    });
+    client.assert(!!found, "Нет cookie " + name);
+
+    return found;
+}
+
+function cookieValue(name) {
+    return cookieHeader(name).split(";")[0].slice(name.length + 1);
+}
+
+if (response.status === 200) {
+    const access = cookieValue("edu_session");
+    const refresh = cookieValue("edu_refresh");
+    const deadline = (/Expires=([^;]+)/i.exec(cookieHeader("edu_refresh")) || [])[1];
+
+    client.assert(!!access && !!refresh && access !== refresh, "Ожидалась пара разных токенов");
+    client.assert(deadline === client.global.get("cvRefreshDeadlineExpiry"), "Обновление продлило refresh");
+
+    client.global.set("cvAccessExpiry", access);
+    client.global.set("cvRefreshExpiry", refresh);
+}
+%}
+
+### E4 Выход из проверочного сеанса
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/auth/logout
+Cookie: edu_session={{cvAccessExpiry}}; edu_refresh={{cvRefreshExpiry}}
+
+> {%
+client.test("HTTP 204", function () {
+    client.assert(response.status === 204, "Ожидался HTTP 204, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Обе cookie очищены", function () {
+    const headers = response.headers.valuesOf("Set-Cookie");
+
+    ["edu_session", "edu_refresh"].forEach(function (name) {
+        client.assert(headers.some(function (value) {
+            return value.startsWith(name + "=;") && value.includes("Max-Age=0");
+        }));
+    });
+});
+%}

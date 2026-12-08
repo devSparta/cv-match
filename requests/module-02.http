@@ -1,0 +1,1297 @@
+### 01 Проверка готовности
+# @no-cookie-jar
+# @no-log
+< {%
+[
+    "cvAccessA",
+    "cvRefreshA",
+    "cvAccessB",
+    "cvRefreshB",
+    "cvResumeId",
+    "cvBlankId",
+    "cvJobId",
+    "cvStatusUrl",
+    "cvAnalysisDone",
+    "cvWrongLogin",
+    "cvOldAccessA",
+    "cvOldRefreshA"
+].forEach(function (name) {
+    client.global.clear(name);
+});
+%}
+
+GET {{baseUrl}}/health
+
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Сервер готов", function () {
+    client.assert(response.body.status === "ok");
+});
+%}
+
+### 02 Регистрация нового учебного пользователя
+# @no-cookie-jar
+# @no-log
+< {%
+const password = request.environment.get("passwordA");
+
+if (
+    typeof password !== "string" ||
+    password.length === 0 ||
+    password.startsWith("SET_")
+) {
+    throw new Error("Заполните passwordA в http-client.private.env.json");
+}
+
+request.variables.set("registerJson", JSON.stringify({
+    email: "cv-http-" + Date.now() + "-" + Math.floor(Math.random() * 1000000) + "@example.invalid",
+    password: password
+}));
+%}
+
+POST {{baseUrl}}/api/v1/auth/register
+Content-Type: application/json
+Cookie: edu_session=; edu_refresh=
+
+{{registerJson}}
+
+> {%
+client.test("HTTP 201", function () {
+    client.assert(response.status === 201, "Ожидался HTTP 201, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+%}
+
+### 03 Вход пользователя A
+# @no-cookie-jar
+# @no-log
+< {%
+const password = request.environment.get("passwordA");
+
+if (
+    typeof password !== "string" ||
+    password.length === 0 ||
+    password.startsWith("SET_")
+) {
+    throw new Error("Заполните passwordA в http-client.private.env.json");
+}
+
+request.variables.set("authJson", JSON.stringify({
+    email: request.environment.get("learnerA"),
+    password: password
+}));
+%}
+
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+Cookie: edu_session=; edu_refresh=
+
+{{authJson}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+const cookieHeaders = response.headers.valuesOf("Set-Cookie");
+
+function cookieHeader(name) {
+    const found = cookieHeaders.find(function (value) {
+        return value.startsWith(name + "=");
+    });
+    client.assert(!!found, "Нет cookie " + name);
+
+    return found;
+}
+
+function cookieValue(name) {
+    return cookieHeader(name).split(";")[0].slice(name.length + 1);
+}
+
+if (response.status === 200) {
+    const access = cookieValue("edu_session");
+    const refresh = cookieValue("edu_refresh");
+    const deadline = (/Expires=([^;]+)/i.exec(cookieHeader("edu_refresh")) || [])[1];
+
+    client.assert(!!access && !!refresh && access !== refresh, "Ожидалась пара разных токенов");
+
+    client.global.set("cvRefreshDeadlineA", deadline);
+    client.global.set("cvAccessA", access);
+    client.global.set("cvRefreshA", refresh);
+}
+%}
+
+### 04 Вход пользователя B
+# @no-cookie-jar
+# @no-log
+< {%
+const password = request.environment.get("passwordB");
+
+if (
+    typeof password !== "string" ||
+    password.length === 0 ||
+    password.startsWith("SET_")
+) {
+    throw new Error("Заполните passwordB в http-client.private.env.json");
+}
+
+request.variables.set("authJson", JSON.stringify({
+    email: request.environment.get("learnerB"),
+    password: password
+}));
+%}
+
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+Cookie: edu_session=; edu_refresh=
+
+{{authJson}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+const cookieHeaders = response.headers.valuesOf("Set-Cookie");
+
+function cookieHeader(name) {
+    const found = cookieHeaders.find(function (value) {
+        return value.startsWith(name + "=");
+    });
+    client.assert(!!found, "Нет cookie " + name);
+
+    return found;
+}
+
+function cookieValue(name) {
+    return cookieHeader(name).split(";")[0].slice(name.length + 1);
+}
+
+if (response.status === 200) {
+    const access = cookieValue("edu_session");
+    const refresh = cookieValue("edu_refresh");
+    const deadline = (/Expires=([^;]+)/i.exec(cookieHeader("edu_refresh")) || [])[1];
+
+    client.assert(!!access && !!refresh && access !== refresh, "Ожидалась пара разных токенов");
+
+    client.global.set("cvRefreshDeadlineB", deadline);
+    client.global.set("cvAccessB", access);
+    client.global.set("cvRefreshB", refresh);
+}
+%}
+
+### 05 Текущий пользователь A
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/me
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+if (response.status === 200) {
+    client.global.set("cvUserA", response.body.user_id);
+}
+%}
+
+### 06 Текущий пользователь B
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/me
+Cookie: edu_session={{cvAccessB}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Разные пользователи", function () {
+    client.assert(response.body.user_id !== client.global.get("cvUserA"), "A и B совпадают");
+});
+%}
+
+### 07 Неверный пароль
+# @no-cookie-jar
+# @no-log
+< {%
+request.variables.set("badLoginJson", JSON.stringify({
+    email: request.environment.get("learnerA"),
+    password: "wrong-" + Date.now() + "-negative-test"
+}));
+%}
+
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+Cookie: edu_session=; edu_refresh=
+
+{{badLoginJson}}
+
+> {%
+client.test("HTTP 401", function () {
+    client.assert(response.status === 401, "Ожидался HTTP 401, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "invalid_credentials", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+
+if (response.status === 401 && response.body.error) {
+    client.global.set("cvWrongLogin", JSON.stringify({
+        code: response.body.error.code,
+        message: response.body.error.message
+    }));
+}
+%}
+
+### 08 Несуществующий пользователь — тот же ответ
+# @no-cookie-jar
+# @no-log
+< {%
+request.variables.set("unknownLoginJson", JSON.stringify({
+    email: "missing-" + Date.now() + "@example.invalid",
+    password: "invalid-training-password"
+}));
+%}
+
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+Cookie: edu_session=; edu_refresh=
+
+{{unknownLoginJson}}
+
+> {%
+client.test("HTTP 401", function () {
+    client.assert(response.status === 401, "Ожидался HTTP 401, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "invalid_credentials", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+
+client.test("Ответ совпадает с неверным паролем", function () {
+    client.assert(!!client.global.get("cvWrongLogin"), "Сначала выполните запрос 07");
+    const previous = JSON.parse(client.global.get("cvWrongLogin"));
+
+    client.assert(
+        response.body.error.code === previous.code && response.body.error.message === previous.message
+    );
+});
+%}
+
+### 09 Запрос без токена
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/me
+Cookie: edu_session=; edu_refresh=
+
+> {%
+client.test("HTTP 401", function () {
+    client.assert(response.status === 401, "Ожидался HTTP 401, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "unauthorized", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### 10 Загрузка TXT — имя PDF и MIME клиента не определяют тип
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/resumes
+Cookie: edu_session={{cvAccessA}}
+Content-Type: multipart/form-data; boundary=CVMatchBoundary02
+
+--CVMatchBoundary02
+Content-Disposition: form-data; name="file"; filename="resume.pdf"
+Content-Type: application/pdf
+
+< ./fixtures/resume.txt
+--CVMatchBoundary02--
+
+> {%
+client.test("HTTP 201", function () {
+    client.assert(response.status === 201, "Ожидался HTTP 201, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+if (response.status === 201) {
+    client.assert(response.body.status === "accepted");
+
+    client.global.set("cvResumeId", response.body.resume_id);
+}
+%}
+
+### 11 Чужое резюме
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/resumes/{{cvResumeId}}
+Cookie: edu_session={{cvAccessB}}
+
+> {%
+client.test("HTTP 403", function () {
+    client.assert(response.status === 403, "Ожидался HTTP 403, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "forbidden", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### 12 Файл больше 2 МБ
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/resumes
+Cookie: edu_session={{cvAccessA}}
+Content-Type: multipart/form-data; boundary=CVMatchBoundary02
+
+--CVMatchBoundary02
+Content-Disposition: form-data; name="file"; filename="resume.txt"
+Content-Type: text/plain
+
+< ./fixtures/oversize.txt
+--CVMatchBoundary02--
+
+> {%
+client.test("HTTP 413", function () {
+    client.assert(response.status === 413, "Ожидался HTTP 413, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "payload_too_large", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(body.error.field === "file", "Неверное поле ошибки");
+});
+%}
+
+### 13 Неподдерживаемое содержимое под именем TXT
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/resumes
+Cookie: edu_session={{cvAccessA}}
+Content-Type: multipart/form-data; boundary=CVMatchBoundary02
+
+--CVMatchBoundary02
+Content-Disposition: form-data; name="file"; filename="resume.txt"
+Content-Type: text/plain
+
+< ./fixtures/unsupported.html
+--CVMatchBoundary02--
+
+> {%
+client.test("HTTP 415", function () {
+    client.assert(response.status === 415, "Ожидался HTTP 415, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "unsupported_media_type", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(body.error.field === "file", "Неверное поле ошибки");
+});
+%}
+
+### 14 Приём файла из пробелов
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/resumes
+Cookie: edu_session={{cvAccessA}}
+Content-Type: multipart/form-data; boundary=CVMatchBoundary02
+
+--CVMatchBoundary02
+Content-Disposition: form-data; name="file"; filename="resume.txt"
+Content-Type: text/plain
+
+< ./fixtures/blank.txt
+--CVMatchBoundary02--
+
+> {%
+client.test("HTTP 201", function () {
+    client.assert(response.status === 201, "Ожидался HTTP 201, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+if (response.status === 201) {
+    client.assert(response.body.status === "accepted");
+
+    client.global.set("cvBlankId", response.body.resume_id);
+}
+%}
+
+### 15 Разбор файла без текста
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/resumes/{{cvBlankId}}/parse
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 422", function () {
+    client.assert(response.status === 422, "Ожидался HTTP 422, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "unprocessable_entity", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### 16 Состояние отклонённого файла
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/resumes/{{cvBlankId}}
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Отклонение объяснено", function () {
+    client.assert(response.body.status === "rejected" && !!response.body.rejection_reason);
+});
+%}
+
+### 17 Разбор корректного резюме
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/resumes/{{cvResumeId}}/parse
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Текст разобран", function () {
+    client.assert(response.body.status === "parsed");
+});
+%}
+
+### 18 Запуск анализа
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/analyses
+Cookie: edu_session={{cvAccessA}}
+Content-Type: application/json
+
+{"resume_id":"{{cvResumeId}}","vacancy_text":"Учебная вакансия: Go developer."}
+
+> {%
+client.test("HTTP 202", function () {
+    client.assert(response.status === 202, "Ожидался HTTP 202, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+if (response.status === 202) {
+    client.assert(["queued", "running"].includes(response.body.status));
+    client.assert(response.headers.valueOf("Location") === response.body.status_url);
+
+    client.global.set("cvJobId", response.body.job_id);
+    client.global.set("cvStatusUrl", response.body.status_url);
+    client.global.set("cvAnalysisDone", "false");
+}
+%}
+
+### 19 Повторный запуск — прежний ID
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/analyses
+Cookie: edu_session={{cvAccessA}}
+Content-Type: application/json
+
+{"resume_id":"{{cvResumeId}}","vacancy_text":"Учебная вакансия: Go developer."}
+
+> {%
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Повтор не создаёт задачу", function () {
+    client.assert(response.status === 200 || response.status === 202);
+    client.assert(response.body.job_id === client.global.get("cvJobId"));
+    client.assert(response.body.status_url === client.global.get("cvStatusUrl"));
+    client.assert(response.headers.valueOf("Location") === response.body.status_url);
+});
+%}
+
+### 20 Состояние анализа — повторять раз в 2 секунды до done
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/analyses/{{cvJobId}}
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Известное состояние задачи", function () {
+    client.assert(response.body.job_id === client.global.get("cvJobId"));
+    client.assert(["queued", "running", "done", "failed"].includes(response.body.status));
+    client.assert(
+        response.body.status !== "failed",
+        "Анализ завершился ошибкой: " + JSON.stringify(response.body.error)
+    );
+});
+
+if (response.status === 200 && response.body.status === "done") {
+    client.global.set("cvAnalysisDone", "true");
+
+    client.test("Учебный результат", function () {
+        client.assert(response.body.result.score === 50 && response.body.score_source === "stub-v1");
+    });
+} else {
+    client.log("Повторите запрос 20 через 2 секунды. Удалять резюме до done не нужно.");
+}
+%}
+
+### 21 Чужая задача анализа
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/analyses/{{cvJobId}}
+Cookie: edu_session={{cvAccessB}}
+
+> {%
+client.test("HTTP 403", function () {
+    client.assert(response.status === 403, "Ожидался HTTP 403, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "forbidden", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### 22 Скачивание своего файла
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/resumes/{{cvResumeId}}/file
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Файл выдаётся как вложение", function () {
+    client.assert(response.headers.valueOf("Content-Type") === "application/octet-stream");
+    client.assert((response.headers.valueOf("Content-Disposition") || "").includes("attachment"));
+    client.assert(Number(response.headers.valueOf("Content-Length")) > 0);
+});
+%}
+
+### 23 Заголовки файла без скачивания
+# @no-cookie-jar
+# @no-log
+HEAD {{baseUrl}}/api/v1/resumes/{{cvResumeId}}/file
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+%}
+
+### 24 Обновление пары A
+# @no-cookie-jar
+# @no-log
+< {%
+client.global.set("cvOldAccessA", client.global.get("cvAccessA"));
+client.global.set("cvOldRefreshA", client.global.get("cvRefreshA"));
+%}
+
+POST {{baseUrl}}/api/v1/auth/refresh
+Cookie: edu_refresh={{cvRefreshA}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+const cookieHeaders = response.headers.valuesOf("Set-Cookie");
+
+function cookieHeader(name) {
+    const found = cookieHeaders.find(function (value) {
+        return value.startsWith(name + "=");
+    });
+    client.assert(!!found, "Нет cookie " + name);
+
+    return found;
+}
+
+function cookieValue(name) {
+    return cookieHeader(name).split(";")[0].slice(name.length + 1);
+}
+
+if (response.status === 200) {
+    const access = cookieValue("edu_session");
+    const refresh = cookieValue("edu_refresh");
+    const deadline = (/Expires=([^;]+)/i.exec(cookieHeader("edu_refresh")) || [])[1];
+
+    client.assert(!!access && !!refresh && access !== refresh, "Ожидалась пара разных токенов");
+    client.assert(deadline === client.global.get("cvRefreshDeadlineA"), "Обновление продлило refresh");
+
+    client.global.set("cvAccessA", access);
+    client.global.set("cvRefreshA", refresh);
+}
+%}
+
+### 25 Старый refresh больше не работает
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/auth/refresh
+Cookie: edu_refresh={{cvOldRefreshA}}
+
+> {%
+client.test("HTTP 401", function () {
+    client.assert(response.status === 401, "Ожидался HTTP 401, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "refresh_invalid", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### 26 Новый access работает
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/me
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 200", function () {
+    client.assert(response.status === 200, "Ожидался HTTP 200, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Владелец сохранился", function () {
+    client.assert(response.body.user_id === client.global.get("cvUserA"));
+});
+%}
+
+### 27 Удаление отклонённого резюме
+# @no-cookie-jar
+# @no-log
+DELETE {{baseUrl}}/api/v1/resumes/{{cvBlankId}}
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 204", function () {
+    client.assert(response.status === 204, "Ожидался HTTP 204, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+%}
+
+### 28 Удаление разобранного резюме и его задач
+# @no-cookie-jar
+# @no-log
+< {%
+if (client.global.get("cvAnalysisDone") !== "true") {
+    throw new Error("Сначала повторяйте запрос 20 до состояния done");
+}
+%}
+
+DELETE {{baseUrl}}/api/v1/resumes/{{cvResumeId}}
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 204", function () {
+    client.assert(response.status === 204, "Ожидался HTTP 204, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+%}
+
+### 29 Удалённое резюме отсутствует
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/resumes/{{cvResumeId}}
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 404", function () {
+    client.assert(response.status === 404, "Ожидался HTTP 404, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "not_found", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### 30 Задача удалена каскадно
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/analyses/{{cvJobId}}
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 404", function () {
+    client.assert(response.status === 404, "Ожидался HTTP 404, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "not_found", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### 31 Выход A
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/auth/logout
+Cookie: edu_session={{cvAccessA}}; edu_refresh={{cvRefreshA}}
+
+> {%
+client.test("HTTP 204", function () {
+    client.assert(response.status === 204, "Ожидался HTTP 204, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Обе cookie очищены", function () {
+    const headers = response.headers.valuesOf("Set-Cookie");
+
+    ["edu_session", "edu_refresh"].forEach(function (name) {
+        client.assert(headers.some(function (value) {
+            return value.startsWith(name + "=;") && value.includes("Max-Age=0");
+        }));
+    });
+});
+%}
+
+### 32 Access после выхода отклонён
+# @no-cookie-jar
+# @no-log
+GET {{baseUrl}}/api/v1/me
+Cookie: edu_session={{cvAccessA}}
+
+> {%
+client.test("HTTP 401", function () {
+    client.assert(response.status === 401, "Ожидался HTTP 401, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "unauthorized", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### 33 Refresh после выхода отклонён
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/auth/refresh
+Cookie: edu_refresh={{cvRefreshA}}
+
+> {%
+client.test("HTTP 401", function () {
+    client.assert(response.status === 401, "Ожидался HTTP 401, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Единый формат ошибки", function () {
+    const body = response.body;
+
+    client.assert(
+        (response.headers.valueOf("Content-Type") || "").startsWith("application/json"),
+        "Ошибка должна быть JSON"
+    );
+    client.assert(body && body.error && body.error.code === "refresh_invalid", "Неверный код ошибки");
+    client.assert(
+        typeof body.error.message === "string" && body.error.message.length > 0,
+        "Нет причины отказа"
+    );
+    client.assert(
+        body.error.request_id === response.headers.valueOf("X-Request-ID"),
+        "Request ID не совпадает"
+    );
+    client.assert(
+        !Object.prototype.hasOwnProperty.call(body.error, "field"),
+        "У общей ошибки не должно быть field"
+    );
+});
+%}
+
+### 34 Выход B
+# @no-cookie-jar
+# @no-log
+POST {{baseUrl}}/api/v1/auth/logout
+Cookie: edu_session={{cvAccessB}}; edu_refresh={{cvRefreshB}}
+
+> {%
+client.test("HTTP 204", function () {
+    client.assert(response.status === 204, "Ожидался HTTP 204, получен " + response.status);
+});
+
+client.test("Request ID и запрет кэширования", function () {
+    client.assert(
+        /^[0-9a-f]{32}$/.test(response.headers.valueOf("X-Request-ID") || ""),
+        "Нет корректного X-Request-ID"
+    );
+    client.assert(response.headers.valueOf("Cache-Control") === "no-store", "Нет Cache-Control: no-store");
+});
+
+client.test("Обе cookie очищены", function () {
+    const headers = response.headers.valuesOf("Set-Cookie");
+
+    ["edu_session", "edu_refresh"].forEach(function (name) {
+        client.assert(headers.some(function (value) {
+            return value.startsWith(name + "=;") && value.includes("Max-Age=0");
+        }));
+    });
+});
+%}

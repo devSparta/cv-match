@@ -2,3 +2,6 @@
 .env.*
 !.env.example
 /before-lesson-02/
+http-client.private.env.json
+/.idea/httpRequests/
+/requests/fixtures/oversize.txt

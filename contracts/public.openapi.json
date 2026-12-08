@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "CV Match public API",
-    "version": "1.2.0",
-    "description": "Авторизация, учебные TXT-резюме и фоновый анализ. Cookie действует 1 час, резюме хранится 2 часа. Анализ выполняется учебной заглушкой: score=50, score_source=stub-v1. Один экземпляр бэкенда и один последовательный воркер. Только синтетические данные. Каждый запрос получает X-Request-ID; обычная ошибка содержит тот же request_id. Сохранённая ошибка задачи содержит request_id исходного POST, а заголовок GET — ID текущего опроса. GET-маршруты также принимают HEAD без тела ответа по HTTP. Неизвестный маршрут: 404 not_found; неверный метод: 405 method_not_allowed с Allow."
+    "version": "1.3.0",
+    "description": "Авторизация, учебные TXT-резюме и фоновый анализ. Access-cookie действует 1 час; отдельная refresh-cookie — 7 дней от входа, ротация не продлевает её исходный срок, резюме хранится 2 часа. Анализ выполняется учебной заглушкой: score=50, score_source=stub-v1. Один экземпляр бэкенда и один последовательный воркер. Только синтетические данные. Каждый запрос получает X-Request-ID; обычная ошибка содержит тот же request_id. Сохранённая ошибка задачи содержит request_id исходного POST, а заголовок GET — ID текущего опроса. GET-маршруты также принимают HEAD без тела ответа по HTTP. Неизвестный маршрут: 404 not_found; неверный метод: 405 method_not_allowed с Allow."
   },
   "servers": [
     {
@@ -79,7 +79,7 @@
       "post": {
         "operationId": "login",
         "summary": "Войти и получить сеансовую cookie",
-        "description": "Тело до 1048576 байт. Email обрезается по краям. Не более 5 попыток в минуту с одного IP. При успехе предыдущий переданный сеанс удаляется.",
+        "description": "Тело до 1048576 байт. Email обрезается по краям. Не более 5 попыток в минуту с одного IP. При успехе выдаётся пара: access на 1 час, refresh на 7 дней от входа. Прежняя переданная пара отзывается после успешного создания новой. Другие сеансы пользователя сохраняются. Оба токена — случайные строки в HttpOnly cookie; тело ответа пустое. Сеансы в памяти, перезапуск требует нового входа.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -93,13 +93,16 @@
         },
         "responses": {
           "200": {
-            "description": "Вход выполнен. Тело пустое.",
+            "description": "Вход выполнен; выданы две cookie. Тело пустое.",
             "headers": {
               "Set-Cookie": {
-                "description": "edu_session; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600. В локальном HTTP без Secure.",
+                "description": "Два отдельных заголовка Set-Cookie: edu_session (Path=/, Max-Age до 3600) и edu_refresh (Path=/api/v1/auth, Max-Age до 604800 при входе, оставшийся срок при обновлении). Обе cookie: HttpOnly; SameSite=Lax; Expires по серверной записи. Для локального HTTP без Secure. Заголовки Set-Cookie не объединяются запятыми.",
                 "schema": {
                   "type": "string"
                 }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               },
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
@@ -163,23 +166,23 @@
       "post": {
         "operationId": "logout",
         "summary": "Выйти и очистить cookie",
-        "description": "Без cookie и при повторном выходе также возвращает 204.",
+        "description": "По edu_refresh (приоритет), либо edu_session определяется и отзывается связанная пара. Можно выйти с истёкшим или уже отсутствующим access, передав действующий refresh. Другие сеансы сохраняются. Без cookie и при повторном выходе — 204. При несовпадении cookie разных пар выбирается пара refresh.",
         "security": [],
         "responses": {
           "204": {
-            "description": "Выход выполнен. Тело пустое.",
+            "description": "Связанная пара отозвана, обе cookie очищены. Тело пустое.",
             "headers": {
               "Set-Cookie": {
-                "description": "Пустая edu_session; Path=/; Max-Age=0.",
+                "description": "Два отдельных Set-Cookie с пустым значением, Max-Age=0 и Expires в прошлом. Пути совпадают с выдачей: / для edu_session, /api/v1/auth для edu_refresh.",
                 "schema": {
                   "type": "string"
                 }
               },
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestId"
-              },
               "Cache-Control": {
                 "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -193,7 +196,7 @@
       "post": {
         "operationId": "uploadResume",
         "summary": "Загрузить один файл резюме",
-        "description": "Ровно одна часть multipart — файл в поле file, без дополнительных полей. Файл до 2097152 байт (2 МиБ), всё тело до 2162688 байт. Тип определяется по содержимому: text/plain, а не по расширению или заголовку клиента. Нулевой размер отклоняется. Полная проверка UTF-8 и текста выполняется методом parse; accepted ещё не означает parsed.",
+        "description": "Ровно одна часть multipart — файл в поле file, без дополнительных полей. Размер файла до 2097152 байт, всего тела до 2162688 байт. Поддерживаются TXT в UTF-8, DOCX без макросов и PDF с текстовым слоем. Тип определяется по содержимому: для DOCX проверяется структура ZIP/OOXML; расширение и Content-Type клиента не определяют тип. Пустой файл отклоняется. Загрузка даёт accepted; пригодность текста проверяется методом parse.",
         "requestBody": {
           "required": true,
           "content": {
@@ -208,8 +211,13 @@
                   "file": {
                     "type": "string",
                     "format": "binary",
-                    "description": "Текстовый файл до 2 МиБ; для успешного разбора нужен UTF-8.",
-                    "x-max-size-bytes": 2097152
+                    "description": "TXT в UTF-8, DOCX без макросов или PDF с текстовым слоем, до 2 МиБ.",
+                    "x-max-size-bytes": 2097152,
+                    "x-allowed-media-types": [
+                      "text/plain",
+                      "application/pdf",
+                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    ]
                   }
                 }
               }
@@ -355,8 +363,8 @@
       ],
       "post": {
         "operationId": "parseResume",
-        "summary": "Извлечь текст из своего TXT",
-        "description": "Синхронно проверяет UTF-8 и отсутствие NUL, удаляет начальный BOM и пробелы по краям. Непустой текст сохраняется со статусом parsed. При отказе сохраняются rejected и понятная причина; старый текст очищается. При успехе старая причина очищается. Исходный файл сохраняется. Повторный разбор допустим и не продлевает срок хранения.",
+        "summary": "Извлечь текст из своего TXT, DOCX или PDF",
+        "description": "Синхронный разбор с бюджетом 10 секунд, одновременно не более двух разборов на экземпляр сервера. Извлечённый текст — до 262144 байт UTF-8. PDF — до 50 страниц, без шифрования; PDF-сканы без текста отклоняются с 422 и понятной причиной. OCR отсутствует. Для DOCX: до 256 элементов ZIP, суммарный распакованный размер до 8 МиБ, основной XML до 4 МиБ; читаются абзацы и таблицы основного документа. Непустой текст сохраняется со статусом parsed; при ошибке документа сохраняются rejected и причина, старый текст очищается. При 503 состояние и текст не изменяются; запрос можно повторить. Исходный файл сохраняется. Повторный разбор не продлевает срок хранения.",
         "responses": {
           "200": {
             "description": "Текст извлечён",
@@ -402,8 +410,14 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DocumentParserUnavailable"
           }
-        }
+        },
+        "x-parse-timeout-seconds": 10,
+        "x-max-text-bytes": 262144,
+        "x-max-pdf-pages": 50
       }
     },
     "/api/v1/resumes/{resume_id}/file": {
@@ -465,6 +479,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableResume"
           }
         }
       },
@@ -553,6 +570,17 @@
           },
           "500": {
             "description": "Ошибка БД или хранилища",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "422": {
+            "description": "Сохранённый файл повреждён; без тела ответа",
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
@@ -752,6 +780,92 @@
           }
         }
       }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "operationId": "register",
+        "summary": "Создать пользователя",
+        "description": "Тело JSON не больше 32768 байт. Email обрезается по краям; принимается только адрес. Пароль — от 8 Unicode-символов, максимум 72 байта. Сохраняется bcrypt-хэш с индивидуальной солью. Регистрация не выполняет вход и не выдаёт cookie. Повторный email возвращает 409; уникальность обеспечивается БД. Проверка существования email не заменяет ограничение UNIQUE.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Пользователь создан. Тело пустое, cookie не выдаются.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/EmailExists"
+          },
+          "413": {
+            "$ref": "#/components/responses/RegisterBodyTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "operationId": "refresh",
+        "summary": "Обновить пару по refresh-cookie",
+        "description": "Принимает edu_refresh; JSON-тело не требуется. Действующий access не нужен. Ротация атомарная: прежние access и refresh отзываются, выдаётся новая пара. Из нескольких запросов с одним refresh успешно проходит только один; остальные получают 401 refresh_invalid. Новый access — 1 час от обновления. Дата окончания refresh остаётся исходной (7 дней от входа); оставшийся срок передаётся в Expires и Max-Age cookie. Срок access независим: он может действовать после окончания refresh до своего срока. HTTP 200 без тела, токены только в cookie. На ошибках cookie не устанавливаются и не очищаются. Клиент должен координировать обновление, повторять исходный запрос один раз и при отказе обновления предложить вход.",
+        "security": [
+          {
+            "refreshCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Пара обновлена. Тело пустое.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Два отдельных заголовка Set-Cookie: edu_session (Path=/, Max-Age до 3600) и edu_refresh (Path=/api/v1/auth, Max-Age до 604800 при входе, оставшийся срок при обновлении). Обе cookie: HttpOnly; SameSite=Lax; Expires по серверной записи. Для локального HTTP без Secure. Заголовки Set-Cookie не объединяются запятыми.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/RefreshUnauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -759,7 +873,14 @@
       "sessionCookie": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "edu_session"
+        "name": "edu_session",
+        "description": "Токен доступа edu_session, Path=/, действует 1 час от входа/обновления."
+      },
+      "refreshCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "edu_refresh",
+        "description": "Только для обновления. Path=/api/v1/auth, HttpOnly, SameSite=Lax. Не даёт прямой доступ к резюме или анализу."
       }
     },
     "parameters": {
@@ -806,7 +927,7 @@
         }
       },
       "DownloadName": {
-        "description": "Предлагаемое имя файла",
+        "description": "Серверное имя resume.txt, resume.docx или resume.pdf; расширение определяется по содержимому, имя клиента не используется.",
         "schema": {
           "type": "string",
           "example": "attachment; filename=\"resume.txt\""
@@ -977,7 +1098,12 @@
               "analysis_timeout",
               "analysis_unavailable",
               "analysis_failed",
-              "invalid_analysis_result"
+              "invalid_analysis_result",
+              "email_exists",
+              "refresh_invalid",
+              "refresh_expired",
+              "document_parser_unavailable",
+              "document_parser_busy"
             ]
           },
           "message": {
@@ -1245,6 +1371,27 @@
             "failed": "#/components/schemas/AnalysisFailed"
           }
         }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "После удаления пробелов по краям — только адрес, без отображаемого имени и угловых скобок. Регистр сохраняется, поиск и уникальность чувствительны к регистру.",
+            "example": "learner-c@example.invalid"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 8,
+            "description": "Не меньше 8 Unicode-символов, не больше 72 байт UTF-8. Пробелы не удаляются.",
+            "x-max-size-bytes": 72
+          }
+        }
       }
     },
     "responses": {
@@ -1393,7 +1540,7 @@
         }
       },
       "UnsupportedMediaType": {
-        "description": "Содержимое не распознано как text/plain. Код unsupported_media_type.",
+        "description": "Неподдерживаемый тип. Загрузите TXT в UTF-8, DOCX без макросов или PDF с текстовым слоем. Код unsupported_media_type, field=file.",
         "content": {
           "application/json": {
             "schema": {
@@ -1411,7 +1558,7 @@
         }
       },
       "UnprocessableResume": {
-        "description": "Пустой загружаемый файл либо непригодный для разбора текст. Код unprocessable_entity с понятной причиной.",
+        "description": "Пустой, повреждённый или слишком сложный документ, невалидный текст либо PDF без текстового слоя. Код unprocessable_entity с понятной причиной. OCR не поддерживается.",
         "content": {
           "application/json": {
             "schema": {
@@ -1539,6 +1686,84 @@
           },
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "EmailExists": {
+        "description": "Пользователь с таким email уже существует. Код email_exists, field=email.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "RegisterBodyTooLarge": {
+        "description": "Тело регистрации больше 32768 байт. Код body_too_large.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "RefreshUnauthorized": {
+        "description": "Код refresh_invalid: cookie отсутствует/пуста, токен неизвестен, уже использован, отозван или утрачен при перезапуске. Код refresh_expired: найдена просроченная запись refresh; связанная пара удаляется. Если просроченная запись уже очищена, ответ refresh_invalid. В обоих случаях 401 в общем формате; Set-Cookie не отправляется. Интерфейс предлагает вход заново. Отказ не очищает cookie, чтобы поздний ответ не затёр параллельное успешное обновление.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "DocumentParserUnavailable": {
+        "description": "Разбор временно недоступен или заняты оба слота. error.code: document_parser_unavailable либо document_parser_busy. Состояние резюме не изменяется.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Retry-After": {
+            "schema": {
+              "type": "integer",
+              "example": 2
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
           }
         }
       }
