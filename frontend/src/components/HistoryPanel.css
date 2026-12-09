@@ -1,0 +1,131 @@
+.workspace-account {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-top: 12px;
+}
+
+.workspace-account__email {
+    min-width: 0;
+    color: var(--vkui--color_text_secondary);
+    font-size: 15px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.workspace-account__logout {
+    flex-shrink: 0;
+}
+
+.history-section {
+    margin-top: 24px;
+    overflow: hidden;
+    background: var(--vkui--color_background_content);
+    border: 1px solid var(--vkui--color_separator_primary);
+    border-radius: 20px;
+}
+
+.history-section__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 24px;
+}
+
+.history-section__header h2 {
+    margin: 0;
+    font-size: 22px;
+    line-height: 1.3;
+}
+
+.workspace-state {
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    gap: 16px;
+    padding: 32px 24px;
+    text-align: center;
+}
+
+.workspace-state h3,
+.workspace-state p {
+    margin: 0;
+    line-height: 1.5;
+}
+
+.workspace-state p {
+    color: var(--vkui--color_text_secondary);
+}
+
+.workspace-state__actions {
+    padding: 0 24px 24px;
+}
+
+.history-list {
+    margin: 0;
+    padding: 0 8px 8px;
+    list-style: none;
+}
+
+.history-list > li + li {
+    border-top: 1px solid var(--vkui--color_separator_primary);
+}
+
+.history-row {
+    box-sizing: border-box;
+    width: 100%;
+    background: transparent;
+    border: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.history-score {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 10px 12px;
+    white-space: nowrap;
+    color: var(--vkui--color_text_accent);
+    background: var(--vkui--color_background_secondary);
+    border-radius: 10px;
+    font-size: 22px;
+    font-weight: 600;
+}
+
+.history-score span {
+    color: var(--vkui--color_text_secondary);
+    font-size: 12px;
+    font-weight: 400;
+}
+
+@media (max-width: 767px) {
+    .history-section {
+        border-radius: 16px;
+    }
+
+    .history-section__header {
+        padding: 20px 16px;
+    }
+
+    .history-section__header h2 {
+        font-size: 20px;
+    }
+
+    .workspace-state {
+        padding: 24px 16px;
+    }
+
+    .history-list {
+        padding-right: 0;
+        padding-left: 0;
+    }
+
+    .history-score {
+        padding: 8px;
+        font-size: 20px;
+    }
+}

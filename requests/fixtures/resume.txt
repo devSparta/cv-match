@@ -1,4 +1,4 @@
-TRAINING RESUME — SYNTHETIC DATA ONLY
+TRAINING RESUME - SYNTHETIC DATA ONLY
 Role: Go developer
 Skills: Go, SQL, PostgreSQL, Docker, HTTP.
 Experience: educational projects.

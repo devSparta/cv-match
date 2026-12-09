@@ -39,6 +39,15 @@ services:
     volumes:
       - resume_files:/app/uploads
 
+  frontend:
+    build: ./frontend
+    environment:
+      API_PROXY_TARGET: http://backend:8080
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./frontend/src:/app/src
+
 volumes:
   postgres_data:
   resume_files:

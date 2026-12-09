@@ -1,0 +1,86 @@
+.login-page {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 32px 16px;
+
+    background: var(--vkui--color_background, #f2f3f5);
+}
+
+.login-card {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 440px;
+    min-width: 0;
+    padding: 24px 16px;
+
+    background: var(--vkui--color_background_content, #ffffff);
+    border: 1px solid var(--vkui--color_separator_primary, #e1e3e6);
+    border-radius: 20px;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 6%);
+}
+
+.login-card__header {
+    padding: 0 16px;
+}
+
+.login-card__brand {
+    margin: 0 0 16px;
+
+    color: var(--vkui--color_text_accent, #2688eb);
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+
+.login-card__title {
+    margin: 0 0 8px;
+
+    color: var(--vkui--color_text_primary, #000000);
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.login-card__description {
+    margin: 0;
+
+    color: var(--vkui--color_text_secondary, #818c99);
+    font-size: 15px;
+    line-height: 1.5;
+}
+
+.auth-switch {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+
+    gap: 4px;
+}
+
+@media (max-width: 480px) {
+    .login-page {
+        padding: 24px 12px;
+    }
+
+    .login-card {
+        padding: 20px 8px;
+        border-radius: 16px;
+    }
+
+    .login-card__title {
+        font-size: 24px;
+    }
+}
+
+@media (max-height: 600px) {
+    .login-page {
+        align-items: flex-start;
+    }
+}

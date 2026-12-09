@@ -5,3 +5,5 @@
 http-client.private.env.json
 /.idea/httpRequests/
 /requests/fixtures/oversize.txt
+/frontend/node_modules/
+/frontend/dist/

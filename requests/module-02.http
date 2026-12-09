@@ -322,7 +322,7 @@ if (response.status === 401 && response.body.error) {
 }
 %}
 
-### 08 Несуществующий пользователь — тот же ответ
+### 08 Несуществующий пользователь - тот же ответ
 # @no-cookie-jar
 # @no-log
 < {%
@@ -425,7 +425,7 @@ client.test("Единый формат ошибки", function () {
 });
 %}
 
-### 10 Загрузка TXT — имя PDF и MIME клиента не определяют тип
+### 10 Загрузка TXT - имя PDF и MIME клиента не определяют тип
 # @no-cookie-jar
 # @no-log
 POST {{baseUrl}}/api/v1/resumes
@@ -751,7 +751,7 @@ if (response.status === 202) {
 }
 %}
 
-### 19 Повторный запуск — прежний ID
+### 19 Повторный запуск - прежний ID
 # @no-cookie-jar
 # @no-log
 POST {{baseUrl}}/api/v1/analyses
@@ -777,7 +777,7 @@ client.test("Повтор не создаёт задачу", function () {
 });
 %}
 
-### 20 Состояние анализа — повторять раз в 2 секунды до done
+### 20 Состояние анализа - повторять раз в 2 секунды до done
 # @no-cookie-jar
 # @no-log
 GET {{baseUrl}}/api/v1/analyses/{{cvJobId}}

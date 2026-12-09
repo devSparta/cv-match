@@ -51,7 +51,7 @@ func Seed(db *sql.DB) error {
 			return fmt.Errorf("interactive terminal required")
 		}
 
-		fmt.Printf("Set local training password for %s (12–72 bytes, hidden): ", email)
+		fmt.Printf("Set local training password for %s (12-72 bytes, hidden): ", email)
 		value, err := term.ReadPassword(int(os.Stdin.Fd()))
 		fmt.Println()
 
