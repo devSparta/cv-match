@@ -1,3 +1,4 @@
+import { ApiError } from '../src/api/apiError';
 import { CandidateStore } from '../src/state/candidateStore';
 import type { CandidateApi } from '../src/api/mockApi';
 import { assert, equal } from './assert';
@@ -49,7 +50,7 @@ await logoutFailureStore.login('learner-a@example.invalid', 'synthetic-password'
 await logoutFailureStore.logout();
 equal(logoutFailureStore.screen, 'list', 'при отказе logout экран сохраняется');
 equal(logoutFailureStore.user?.user_id, '1', 'при отказе logout пользователь сохраняется');
-equal(logoutFailureStore.authError, 'synthetic logout failure', 'отказ logout виден пользователю');
+equal(logoutFailureStore.authError, 'Не удалось выйти. Попробуйте ещё раз.', 'Неизвестный отказ logout получает безопасное сообщение');
 
 const lateHistory = deferred<Awaited<ReturnType<CandidateApi['listAnalyses']>>>();
 const logoutPending = deferred<void>();
@@ -182,7 +183,7 @@ await historyStore.login('learner-a@example.invalid', 'synthetic-password');
 await historyStore.loadHistory();
 
 equal(historyStore.historyState, 'error', 'Отказ истории отличается от пустого списка');
-equal(historyStore.historyError, 'Не удалось загрузить историю', 'Причина отказа истории сохранена');
+equal(historyStore.historyError, 'Не удалось загрузить историю. Повторите запрос.', 'Неизвестный отказ истории предлагает повтор');
 equal(historyStore.authState, 'success', 'Отказ истории не меняет состояние входа');
 
 await historyStore.loadHistory();
@@ -262,5 +263,82 @@ await historyStore.loadHistory();
 dispose();
 
 equal(observedStates.join(','), 'success,loading,success', 'MobX сообщает об ожидании и завершении');
+
+let guardedLoginCalls = 0;
+let guardedCreateCalls = 0;
+
+const guardedStore = new CandidateStore({
+    ...api,
+    login: async () => {
+        guardedLoginCalls += 1;
+
+        return api.login({ email: 'learner-a@example.invalid', password: 'synthetic-password' });
+    },
+    createAnalysis: async () => {
+        guardedCreateCalls += 1;
+
+        return api.createAnalysis(payload);
+    },
+});
+
+await guardedStore.login('invalid-email', '');
+
+equal(guardedLoginCalls, 0, 'Неверный ввод входа не вызывает API');
+assert(Boolean(guardedStore.authFieldErrors.email), 'Email отмечен до отправки');
+assert(Boolean(guardedStore.authFieldErrors.password), 'Пароль отмечен до отправки');
+
+await guardedStore.login('learner-a@example.invalid', 'synthetic-password');
+await guardedStore.createAnalysis({ resumeFile: new File(['resume'], 'resume.exe'), vacancyText: 'Go' });
+
+equal(guardedCreateCalls, 0, 'Неверный формат не вызывает API');
+assert(Boolean(guardedStore.createFieldErrors.file), 'Ошибка формата находится у файла');
+
+await guardedStore.createAnalysis({ ...payload, vacancyText: '   ' });
+
+equal(guardedCreateCalls, 0, 'Пустая вакансия не вызывает API');
+assert(Boolean(guardedStore.createFieldErrors.vacancy_text), 'Ошибка вакансии находится у текста');
+
+let typedCreateCalls = 0;
+
+const typedErrorStore = new CandidateStore({
+    ...api,
+    createAnalysis: async (input) => {
+        typedCreateCalls += 1;
+
+        if (typedCreateCalls === 1) {
+            throw new ApiError('payload_too_large', 'Private SQL details', 413, 'file');
+        }
+
+        return api.createAnalysis(input);
+    },
+});
+
+await typedErrorStore.login('learner-a@example.invalid', 'synthetic-password');
+await typedErrorStore.createAnalysis(payload);
+
+equal(typedErrorStore.createError, '', 'Ошибка файла не дублируется над формой');
+assert(typedErrorStore.createFieldErrors.file?.includes('2 МБ') === true, '413 объясняется у файла');
+
+await typedErrorStore.createAnalysis(payload);
+
+equal(typedCreateCalls, 2, 'После отказа можно повторить тот же корректный ввод');
+equal(typedErrorStore.createState, 'success', 'Повтор после отказа завершается успехом');
+assert(!typedErrorStore.createFieldErrors.file, 'Повтор очищает старую ошибку файла');
+
+const emailConflictStore = new CandidateStore({
+    ...api,
+    register: async () => {
+        throw new ApiError('email_exists', 'private@example.invalid', 409, 'email');
+    },
+});
+
+await emailConflictStore.register('learner@example.invalid', 'synthetic-password');
+
+assert(Boolean(emailConflictStore.authFieldErrors.email), 'Занятый email отмечен у поля');
+equal(emailConflictStore.authError, '', 'Ошибка email не дублируется над формой');
+
+emailConflictStore.clearAuthFieldError('email');
+
+equal(emailConflictStore.authFieldErrors.email, undefined, 'Редактирование email очищает прежний отказ');
 
 console.log('candidate_store_tests=PASS');

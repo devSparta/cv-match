@@ -1,3 +1,12 @@
+import { ApiError } from './apiError';
+import {
+    maxFileSize,
+    validateEmail,
+    validatePassword,
+    validateResumeFile,
+    validateVacancyText,
+} from '../validation/forms';
+
 import type {
     AnalysisRecord,
     CandidateApi,
@@ -9,7 +18,7 @@ export type { CandidateApi } from '../types/candidate';
 type ApiMethod = keyof CandidateApi;
 
 type MockCandidateApi = CandidateApi & {
-    failNext(method: ApiMethod): void;
+    failNext(method: ApiMethod, error?: ApiError): void;
 };
 
 type MockAccount = {
@@ -20,16 +29,6 @@ type MockAccount = {
 type StoredAnalysis = {
     userId: string;
     record: AnalysisRecord;
-};
-
-const failureMessages: Record<ApiMethod, string> = {
-    register: 'Не удалось создать аккаунт. Попробуйте ещё раз',
-    login: 'Не удалось войти. Попробуйте ещё раз',
-    me: 'Не удалось проверить вход. Повторите попытку',
-    logout: 'Не удалось выйти. Попробуйте ещё раз',
-    createAnalysis: 'Не удалось выполнить анализ. Попробуйте ещё раз',
-    listAnalyses: 'Не удалось загрузить историю. Попробуйте ещё раз',
-    getAnalysis: 'Не удалось загрузить результат. Попробуйте ещё раз',
 };
 
 function copyAnalysis(analysis: AnalysisRecord): AnalysisRecord {
@@ -52,7 +51,7 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
     let nextUserId = 2;
 
     const analyses: StoredAnalysis[] = [];
-    const failures = new Set<ApiMethod>();
+    const failures = new Map<ApiMethod, ApiError>();
     const accounts = new Map<string, MockAccount>([
         [trainingUser.email, {
             user: trainingUser,
@@ -61,14 +60,16 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
     ]);
 
     async function simulateRequest(method: ApiMethod): Promise<void> {
-        const shouldFail = failures.delete(method);
+        const failure = failures.get(method);
+
+        failures.delete(method);
 
         await new Promise<void>((resolve) => {
             setTimeout(resolve, delayMs);
         });
 
-        if (shouldFail) {
-            throw new Error(failureMessages[method]);
+        if (failure !== undefined) {
+            throw failure;
         }
     }
 
@@ -78,19 +79,19 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
         await simulateRequest(method);
 
         if (user === null) {
-            throw new Error('Сначала войдите в аккаунт');
+            throw new ApiError('unauthorized', 'Mock user is missing', 401);
         }
 
         if (currentUser !== user) {
-            throw new Error('Сеанс изменился. Повторите действие после входа');
+            throw new ApiError('session_expired', 'Mock session changed', 401);
         }
 
         return user;
     }
 
     return {
-        failNext(method) {
-            failures.add(method);
+        failNext(method, error = new ApiError('internal_error', 'Controlled mock failure', 500)) {
+            failures.set(method, error);
         },
 
         async register(input) {
@@ -98,16 +99,16 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
 
             const email = input.email.trim();
 
-            if (!/^[^\s@]+@[^\s@]+$/.test(email)) {
-                throw new Error('Проверьте email, например name@example.com');
+            if (validateEmail(email) !== '') {
+                throw new ApiError('bad_request', 'Invalid registration email', 400, 'email');
             }
 
-            if (Array.from(input.password).length < 8 || new TextEncoder().encode(input.password).length > 72) {
-                throw new Error('Пароль должен содержать не менее 8 символов и занимать не больше 72 байт');
+            if (validatePassword(input.password) !== '') {
+                throw new ApiError('bad_request', 'Invalid registration password', 400, 'password');
             }
 
             if (accounts.has(email)) {
-                throw new Error('Пользователь с таким email уже существует');
+                throw new ApiError('email_exists', 'Email already exists', 409, 'email');
             }
 
             accounts.set(email, {
@@ -127,7 +128,7 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
             const account = accounts.get(input.email.trim());
 
             if (account === undefined || input.password !== account.password) {
-                throw new Error('Пароль или email неверны');
+                throw new ApiError('invalid_credentials', 'Invalid credentials', 401);
             }
 
             currentUser = { ...account.user };
@@ -154,16 +155,26 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
         async createAnalysis(input) {
             const user = await authorizedRequest('createAnalysis');
 
-            if (!input.resumeFile || input.resumeFile.size === 0) {
-                throw new Error('Выберите непустой файл резюме');
+            const fileError = validateResumeFile(input.resumeFile);
+
+            if (fileError !== '') {
+                if (!input.resumeFile) {
+                    throw new ApiError('bad_request', 'Resume file is required', 400, 'file');
+                }
+
+                if (input.resumeFile.size === 0) {
+                    throw new ApiError('unprocessable_entity', 'Empty resume file', 422, 'file');
+                }
+
+                if (input.resumeFile.size > maxFileSize) {
+                    throw new ApiError('payload_too_large', 'Resume file exceeds limit', 413, 'file');
+                }
+
+                throw new ApiError('unsupported_media_type', 'Unsupported resume format', 415, 'file');
             }
 
-            if (input.resumeFile.size > 2 * 1024 * 1024) {
-                throw new Error('Файл слишком большой. Выберите файл размером до 2 МБ');
-            }
-
-            if (input.vacancyText.trim() === '' || Array.from(input.vacancyText.trim()).length > 20000) {
-                throw new Error('Введите текст вакансии от 1 до 20000 символов');
+            if (validateVacancyText(input.vacancyText) !== '') {
+                throw new ApiError('invalid_vacancy', 'Invalid vacancy text', 422, 'vacancy_text');
             }
 
             const analysis: AnalysisRecord = {
@@ -201,11 +212,11 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
             const analysis = analyses.find((item) => item.record.analysis_id === analysisId);
 
             if (analysis === undefined) {
-                throw new Error('Анализ не найден. Вернитесь в историю');
+                throw new ApiError('not_found', 'Analysis not found', 404);
             }
 
             if (analysis.userId !== user.user_id) {
-                throw new Error('Нет доступа к чужому анализу');
+                throw new ApiError('forbidden', 'Analysis belongs to another user', 403);
             }
 
             return copyAnalysis(analysis.record);

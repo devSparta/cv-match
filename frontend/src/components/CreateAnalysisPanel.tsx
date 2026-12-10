@@ -13,15 +13,13 @@ import {
 
 import type { CandidateStore } from '../state/candidateStore';
 import ErrorMessage from './ErrorMessage';
+import { formatFileSize, validateResumeFile, validateVacancyText } from '../validation/forms';
 
 import './CreateAnalysisPanel.css';
 
 type CreateAnalysisPanelProps = {
     store: CandidateStore;
 };
-
-const maxFileSize = 2 * 1024 * 1024;
-const maxVacancyLength = 20000;
 
 const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: CreateAnalysisPanelProps) {
     const [resumeFile, setResumeFile] = useState<File | null>(null);
@@ -33,15 +31,18 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
 
     const fileInput = useRef<HTMLInputElement>(null);
 
-    const fileError = selectionError || validateFile(resumeFile);
+    const fileValidationError = selectionError || validateResumeFile(resumeFile);
+    const vacancyValidationError = validateVacancyText(vacancyText);
     const vacancyLength = Array.from(vacancyText.trim()).length;
-    const vacancyError = validateVacancy(vacancyLength);
+
+    const fileError = fileValidationError || store.createFieldErrors.file || '';
+    const vacancyError = vacancyValidationError || store.createFieldErrors.vacancy_text || '';
 
     const showFileError = fileTouched && fileError !== '';
     const showVacancyError = vacancyTouched && vacancyError !== '';
 
     const isLoading = store.createState === 'loading';
-    const canSubmit = fileError === '' && vacancyError === '';
+    const canSubmit = fileValidationError === '' && vacancyValidationError === '';
 
     let submitLabel = 'Создать анализ';
 
@@ -53,6 +54,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
 
     function selectFile(file: File) {
         setResumeFile(file);
+        store.clearCreateFieldError('file');
         setSelectionError('');
         setFileTouched(true);
     }
@@ -110,6 +112,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
 
     function removeFile() {
         setResumeFile(null);
+        store.clearCreateFieldError('file');
         setSelectionError('');
         setFileTouched(false);
 
@@ -214,6 +217,10 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                                     Файл выбран: {resumeFile.name}
                                 </p>
 
+                                <p className="analysis-file-size">
+                                    Размер: {formatFileSize(resumeFile.size)}
+                                </p>
+
                                 <Button
                                     type="button"
                                     mode="link"
@@ -257,7 +264,10 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                             disabled={isLoading}
                             aria-invalid={showVacancyError}
                             aria-describedby="analysis-vacancy-description"
-                            onChange={(event) => setVacancyText(event.currentTarget.value)}
+                            onChange={(event) => {
+                                setVacancyText(event.currentTarget.value);
+                                store.clearCreateFieldError('vacancy_text');
+                            }}
                             onBlur={() => setVacancyTouched(true)}
                         />
                     </FormItem>
@@ -301,30 +311,3 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
 
 export default CreateAnalysisPanel;
 
-function validateFile(file: File | null): string {
-    if (file === null) {
-        return 'Выберите файл резюме';
-    }
-
-    if (file.size === 0) {
-        return 'Файл пустой. Выберите резюме с текстом';
-    }
-
-    if (file.size > maxFileSize) {
-        return 'Файл слишком большой. Выберите резюме размером до 2 МБ';
-    }
-
-    return '';
-}
-
-function validateVacancy(length: number): string {
-    if (length === 0) {
-        return 'Вставьте текст вакансии';
-    }
-
-    if (length > maxVacancyLength) {
-        return 'Вакансия слишком длинная. Сократите текст до 20 000 символов';
-    }
-
-    return '';
-}

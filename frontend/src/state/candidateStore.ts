@@ -1,5 +1,17 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 
+import { apiErrorField, apiErrorMessage } from '../api/apiError';
+import {
+    hasFieldErrors,
+    validateCreateInput,
+    validateLoginInput,
+    validateRegisterInput,
+    type AuthField,
+    type AuthFieldErrors,
+    type CreateField,
+    type CreateFieldErrors,
+} from '../validation/forms';
+
 import type {
     AnalysisRecord,
     AsyncState,
@@ -26,6 +38,9 @@ export class CandidateStore {
     createError = '';
     detailError = '';
     authNotice = '';
+
+    authFieldErrors: AuthFieldErrors = {};
+    createFieldErrors: CreateFieldErrors = {};
 
     private sessionVersion = 0;
     private historyRequest = 0;
@@ -67,14 +82,28 @@ export class CandidateStore {
             this.authState = 'idle';
             this.authError = '';
             this.authNotice = '';
+            this.authFieldErrors = {};
         }
 
         if (screen === 'create' && this.screen !== 'create' && this.createState !== 'loading') {
             this.createState = 'idle';
             this.createError = '';
+            this.createFieldErrors = {};
         }
 
         this.screen = screen;
+    }
+
+    clearAuthFieldError(field: AuthField) {
+        delete this.authFieldErrors[field];
+
+        this.authError = '';
+    }
+
+    clearCreateFieldError(field: CreateField) {
+        delete this.createFieldErrors[field];
+
+        this.createError = '';
     }
 
     async register(email: string, password: string): Promise<boolean> {
@@ -82,9 +111,17 @@ export class CandidateStore {
             return false;
         }
 
-        this.authState = 'loading';
         this.authError = '';
         this.authNotice = '';
+        this.authFieldErrors = validateRegisterInput({ email, password });
+
+        if (hasFieldErrors(this.authFieldErrors)) {
+            this.authState = 'error';
+
+            return false;
+        }
+
+        this.authState = 'loading';
 
         try {
             await this.api.register({ email: email.trim(), password });
@@ -99,7 +136,7 @@ export class CandidateStore {
         } catch (error) {
             runInAction(() => {
                 this.authState = 'error';
-                this.authError = errorMessage(error, 'Не удалось создать аккаунт. Попробуйте ещё раз.');
+                this.setAuthError(error, 'Не удалось создать аккаунт. Попробуйте ещё раз.');
             });
 
             return false;
@@ -111,9 +148,17 @@ export class CandidateStore {
             return false;
         }
 
-        this.authState = 'loading';
         this.authError = '';
         this.authNotice = '';
+        this.authFieldErrors = validateLoginInput({ email, password });
+
+        if (hasFieldErrors(this.authFieldErrors)) {
+            this.authState = 'error';
+
+            return false;
+        }
+
+        this.authState = 'loading';
 
         try {
             const user = await this.api.login({ email: email.trim(), password });
@@ -129,7 +174,7 @@ export class CandidateStore {
         } catch (error) {
             runInAction(() => {
                 this.authState = 'error';
-                this.authError = errorMessage(error, 'Не удалось войти. Проверьте данные и повторите.');
+                this.setAuthError(error, 'Не удалось войти. Попробуйте ещё раз через минуту.');
             });
 
             return false;
@@ -144,6 +189,7 @@ export class CandidateStore {
         this.authState = 'loading';
         this.authError = '';
         this.authNotice = '';
+        this.authFieldErrors = {};
 
         try {
             await this.api.logout();
@@ -159,7 +205,7 @@ export class CandidateStore {
         } catch (error) {
             runInAction(() => {
                 this.authState = 'error';
-                this.authError = errorMessage(error, 'Не удалось выйти. Попробуйте ещё раз.');
+                this.authError = apiErrorMessage(error, 'Не удалось выйти. Попробуйте ещё раз.');
             });
 
             return false;
@@ -197,7 +243,7 @@ export class CandidateStore {
 
             runInAction(() => {
                 this.historyState = 'error';
-                this.historyError = errorMessage(error, 'Не удалось загрузить историю. Повторите запрос.');
+                this.historyError = apiErrorMessage(error, 'Не удалось загрузить историю. Повторите запрос.');
             });
 
             return false;
@@ -213,8 +259,16 @@ export class CandidateStore {
         const detailRequest = this.detailRequest;
         const screen = this.screen;
 
-        this.createState = 'loading';
         this.createError = '';
+        this.createFieldErrors = validateCreateInput(input);
+
+        if (hasFieldErrors(this.createFieldErrors)) {
+            this.createState = 'error';
+
+            return false;
+        }
+
+        this.createState = 'loading';
 
         try {
             const record = await this.api.createAnalysis(input);
@@ -244,7 +298,7 @@ export class CandidateStore {
 
             runInAction(() => {
                 this.createState = 'error';
-                this.createError = errorMessage(error, 'Не удалось выполнить анализ. Попробуйте ещё раз.');
+                this.setCreateError(error, 'Не удалось выполнить анализ. Попробуйте ещё раз.');
             });
 
             return false;
@@ -285,11 +339,39 @@ export class CandidateStore {
 
             runInAction(() => {
                 this.detailState = 'error';
-                this.detailError = errorMessage(error, 'Не удалось загрузить результат. Повторите запрос.');
+                this.detailError = apiErrorMessage(error, 'Не удалось загрузить результат. Повторите запрос.');
             });
 
             return false;
         }
+    }
+
+    private setAuthError(error: unknown, fallback: string) {
+        const message = apiErrorMessage(error, fallback);
+        const field = apiErrorField(error);
+
+        if (field === 'email' || field === 'password') {
+            this.authFieldErrors = { [field]: message };
+            this.authError = '';
+
+            return;
+        }
+
+        this.authError = message;
+    }
+
+    private setCreateError(error: unknown, fallback: string) {
+        const message = apiErrorMessage(error, fallback);
+        const field = apiErrorField(error);
+
+        if (field === 'file' || field === 'vacancy_text') {
+            this.createFieldErrors = { [field]: message };
+            this.createError = '';
+
+            return;
+        }
+
+        this.createError = message;
     }
 
     private clearProtectedData() {
@@ -308,13 +390,7 @@ export class CandidateStore {
         this.historyError = '';
         this.createError = '';
         this.detailError = '';
+        this.authFieldErrors = {};
+        this.createFieldErrors = {};
     }
-}
-
-function errorMessage(error: unknown, fallback: string): string {
-    if (error instanceof Error && error.message.trim() !== '') {
-        return error.message;
-    }
-
-    return fallback;
 }

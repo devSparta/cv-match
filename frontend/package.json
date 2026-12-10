@@ -8,7 +8,8 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test:api": "tsx tests/mockApi.test.ts",
-    "test:store": "tsx tests/candidateStore.test.ts"
+    "test:store": "tsx tests/candidateStore.test.ts",
+    "test:forms": "tsx tests/forms.test.ts"
   },
   "dependencies": {
     "@vkontakte/icons": "2.170.0",

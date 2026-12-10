@@ -11,6 +11,7 @@ import {
 
 import type { CandidateStore } from '../state/candidateStore';
 import ErrorMessage from './ErrorMessage';
+import { validateEmail, validatePassword, validatePasswordRepeat } from '../validation/forms';
 
 import './LoginPanel.css';
 
@@ -27,16 +28,19 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
     const [passwordTouched, setPasswordTouched] = useState(false);
     const [passwordRepeatTouched, setPasswordRepeatTouched] = useState(false);
 
-    const emailError = validateEmail(email);
-    const passwordError = validatePassword(password);
+    const emailValidationError = validateEmail(email);
+    const passwordValidationError = validatePassword(password);
+
+    const emailError = emailValidationError || store.authFieldErrors.email || '';
+    const passwordError = passwordValidationError || store.authFieldErrors.password || '';
     const passwordRepeatError = validatePasswordRepeat(password, passwordRepeat);
 
     const showEmailError = emailTouched && emailError !== '';
     const showPasswordError = passwordTouched && passwordError !== '';
     const showPasswordRepeatError = passwordRepeatTouched && passwordRepeatError !== '';
 
-    const canSubmit = emailError === '' &&
-        passwordError === '' &&
+    const canSubmit = emailValidationError === '' &&
+        passwordValidationError === '' &&
         passwordRepeatError === '';
 
     const isLoading = store.authState === 'loading';
@@ -87,7 +91,10 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
                                 disabled={isLoading}
                                 aria-invalid={showEmailError}
                                 aria-describedby={showEmailError ? 'register-email-error' : undefined}
-                                onChange={(e) => setEmail(e.currentTarget.value)}
+                                onChange={(e) => {
+                                    setEmail(e.currentTarget.value);
+                                    store.clearAuthFieldError('email');
+                                }}
                                 onBlur={() => setEmailTouched(true)}
                             />
                         </FormItem>
@@ -109,7 +116,10 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
                                 disabled={isLoading}
                                 aria-invalid={showPasswordError}
                                 aria-describedby="register-password-description"
-                                onChange={(e) => setPassword(e.currentTarget.value)}
+                                onChange={(e) => {
+                                    setPassword(e.currentTarget.value);
+                                    store.clearAuthFieldError('password');
+                                }}
                                 onBlur={() => setPasswordTouched(true)}
                             />
                         </FormItem>
@@ -181,44 +191,3 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
 
 export default RegisterPanel;
 
-function validateEmail(value: string): string {
-    const normalizedEmail = value.trim();
-
-    if (normalizedEmail === '') {
-        return 'Введите email';
-    }
-
-    if (!/^[^\s@]+@[^\s@]+$/.test(normalizedEmail)) {
-        return 'Проверьте email, например name@example.com';
-    }
-
-    return '';
-}
-
-function validatePassword(value: string): string {
-    if (value === '') {
-        return 'Придумайте пароль';
-    }
-
-    if (Array.from(value).length < 8) {
-        return 'Пароль должен содержать не менее 8 символов';
-    }
-
-    if (new TextEncoder().encode(value).length > 72) {
-        return 'Пароль слишком длинный. Сократите его';
-    }
-
-    return '';
-}
-
-function validatePasswordRepeat(password: string, value: string): string {
-    if (value === '') {
-        return 'Повторите пароль';
-    }
-
-    if (value !== password) {
-        return 'Пароли не совпадают';
-    }
-
-    return '';
-}

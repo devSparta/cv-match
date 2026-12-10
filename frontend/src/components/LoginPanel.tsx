@@ -11,6 +11,7 @@ import { observer } from 'mobx-react-lite';
 
 import type { CandidateStore } from '../state/candidateStore';
 import ErrorMessage from './ErrorMessage';
+import { validateEmail, validateLoginPassword } from '../validation/forms';
 
 import './LoginPanel.css';
 
@@ -25,10 +26,13 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
     const [emailTouched, setEmailTouched] = useState(false);
     const [passwordTouched, setPasswordTouched] = useState(false);
 
-    const emailError = validateEmail(email);
-    const passwordError = password === '' ? 'Введите пароль' : '';
+    const emailValidationError = validateEmail(email);
+    const passwordValidationError = validateLoginPassword(password);
 
-    const canSubmit = emailError === '' && passwordError === '';
+    const emailError = emailValidationError || store.authFieldErrors.email || '';
+    const passwordError = passwordValidationError || store.authFieldErrors.password || '';
+
+    const canSubmit = emailValidationError === '' && passwordValidationError === '';
 
     const showEmailError = emailTouched && emailError !== '';
     const showPasswordError = passwordTouched && passwordError !== '';
@@ -80,7 +84,10 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
                                 disabled={isLoading}
                                 aria-invalid={showEmailError}
                                 aria-describedby={showEmailError ? 'login-email-error' : undefined}
-                                onChange={(e) => setEmail(e.currentTarget.value)}
+                                onChange={(e) => {
+                                    setEmail(e.currentTarget.value);
+                                    store.clearAuthFieldError('email');
+                                }}
                                 onBlur={() => setEmailTouched(true)}
                             />
                         </FormItem>
@@ -102,7 +109,10 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
                                 disabled={isLoading}
                                 aria-invalid={showPasswordError}
                                 aria-describedby={showPasswordError ? 'login-password-error' : undefined}
-                                onChange={(e) => setPassword(e.currentTarget.value)}
+                                onChange={(e) => {
+                                    setPassword(e.currentTarget.value);
+                                    store.clearAuthFieldError('password');
+                                }}
                                 onBlur={() => setPasswordTouched(true)}
                             />
                         </FormItem>
@@ -160,16 +170,3 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
 
 export default LoginPanel;
 
-function validateEmail(value: string): string {
-    const normalizedEmail = value.trim();
-
-    if (normalizedEmail === '') {
-        return 'Введите email';
-    }
-
-    if (!/^[^\s@]+@[^\s@]+$/.test(normalizedEmail)) {
-        return 'Проверьте email, пример: name@example.ru';
-    }
-
-    return '';
-}

@@ -1,5 +1,6 @@
+import { ApiError } from '../src/api/apiError';
 import { createMockApi } from '../src/api/mockApi';
-import { deepEqual, equal, rejects } from './assert';
+import { assert, deepEqual, equal, rejects } from './assert';
 
 // Создаём подмену и проверяем её собственными понятными функциями.
 const api = createMockApi();
@@ -82,5 +83,41 @@ equal(
     0,
     'изменение ответа не меняет сохранённый результат',
 );
+
+const controlledError = new ApiError('payload_too_large', 'Synthetic oversized file', 413, 'file');
+
+isolatedApi.failNext('createAnalysis', controlledError);
+
+try {
+    await isolatedApi.createAnalysis({ resumeFile: file, vacancyText: 'Controlled rejection' });
+
+    throw new Error('Expected controlled rejection');
+} catch (error) {
+    assert(error === controlledError, 'failNext сохраняет выбранную причину отказа');
+}
+
+await isolatedApi.createAnalysis({ resumeFile: file, vacancyText: 'Retry after controlled rejection' });
+
+const credentialsErrors: ApiError[] = [];
+
+for (const credentials of [
+    { email: 'missing@example.invalid', password: 'synthetic-password' },
+    { email: 'learner-a@example.invalid', password: 'wrong-password' },
+]) {
+    try {
+        await isolatedApi.login(credentials);
+
+        throw new Error('Expected credentials rejection');
+    } catch (error) {
+        assert(error instanceof ApiError, 'Ошибка входа содержит код и статус');
+        credentialsErrors.push(error as ApiError);
+    }
+}
+
+equal(credentialsErrors[0].code, 'invalid_credentials', 'Неверный вход имеет общий код');
+equal(credentialsErrors[0].status, 401, 'Неверный вход имеет статус 401');
+equal(credentialsErrors[0].code, credentialsErrors[1].code, 'Нет пользователя и неверный пароль имеют одинаковый код');
+equal(credentialsErrors[0].message, credentialsErrors[1].message, 'Нет пользователя и неверный пароль имеют одинаковый message');
+equal(credentialsErrors[0].field, undefined, 'Неверный вход не раскрывает виноватое поле');
 
 console.log('mock_api_tests=PASS');
