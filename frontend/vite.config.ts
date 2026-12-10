@@ -1,30 +1,33 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
-const backendUrl = process.env.API_PROXY_TARGET || 'http://127.0.0.1:18080';
+export default defineConfig(({ mode }) => {
+    const env = loadEnv(mode, process.cwd(), 'API_PROXY_TARGET');
+    const backendUrl = env.API_PROXY_TARGET?.trim() || 'http://127.0.0.1:18080';
 
-export default defineConfig({
-    server: {
-        host: '0.0.0.0',
-        port: 5173,
-        strictPort: true,
+    return {
+        server: {
+            host: '0.0.0.0',
+            port: 5173,
+            strictPort: true,
 
-        allowedHosts: ['frontend'],
+            allowedHosts: ['frontend'],
 
-        watch: {
-            usePolling: true,
-            interval: 300,
-        },
-
-        proxy: {
-            '/api': {
-                target: backendUrl,
-                changeOrigin: true,
+            watch: {
+                usePolling: true,
+                interval: 300,
             },
 
-            '/health': {
-                target: backendUrl,
-                changeOrigin: true,
+            proxy: {
+                '/api': {
+                    target: backendUrl,
+                    changeOrigin: true,
+                },
+
+                '/health': {
+                    target: backendUrl,
+                    changeOrigin: true,
+                },
             },
         },
-    },
+    };
 });

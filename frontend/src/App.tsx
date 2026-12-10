@@ -10,6 +10,7 @@ import {
 } from '@vkontakte/vkui';
 
 import AppHeader from './components/AppHeader';
+import SessionPanel from './components/SessionPanel';
 import LoginPanel from './components/LoginPanel';
 import RegisterPanel from './components/RegisterPanel';
 import CreateAnalysisPanel from './components/CreateAnalysisPanel';
@@ -27,6 +28,10 @@ const themeStorageKey = 'cv-match-appearance';
 const App = observer(function App() {
     const [store] = useState(() => new CandidateStore(createMockApi()));
     const [appearance, setAppearance] = useState<Appearance>(initialAppearance);
+
+    useEffect(() => {
+        void store.checkSession();
+    }, [store]);
 
     useEffect(() => {
         try {
@@ -53,30 +58,38 @@ const App = observer(function App() {
                             appearance={appearance}
                             onToggleTheme={toggleTheme}
                             onHome={goHome}
-                            homeDisabled={store.authState === 'loading' || store.createState === 'loading'}
+                            homeDisabled={store.sessionState !== 'success' || store.authState === 'loading' || store.createState === 'loading'}
                         />
 
-                        <View activePanel={store.screen} className="app-view">
-                            <Panel id="login" mode="plain">
-                                <LoginPanel store={store} />
-                            </Panel>
+                        {store.sessionState === 'success' ? (
+                            <View activePanel={store.screen} className="app-view">
+                                <Panel id="login" mode="plain">
+                                    <LoginPanel store={store} />
+                                </Panel>
 
-                            <Panel id="register" mode="plain">
-                                <RegisterPanel store={store} />
-                            </Panel>
+                                <Panel id="register" mode="plain">
+                                    <RegisterPanel store={store} />
+                                </Panel>
 
-                            <Panel id="list" mode="plain">
-                                <HistoryPanel store={store} />
-                            </Panel>
+                                <Panel id="list" mode="plain">
+                                    <HistoryPanel store={store} />
+                                </Panel>
 
-                            <Panel id="create" mode="plain">
-                                <CreateAnalysisPanel store={store} />
-                            </Panel>
+                                <Panel id="create" mode="plain">
+                                    <CreateAnalysisPanel store={store} />
+                                </Panel>
 
-                            <Panel id="detail" mode="plain">
-                                <AnalysisDetailPanel store={store} />
-                            </Panel>
-                        </View>
+                                <Panel id="detail" mode="plain">
+                                    <AnalysisDetailPanel store={store} />
+                                </Panel>
+                            </View>
+                        ) : (
+                            <SessionPanel
+                                state={store.sessionState}
+                                error={store.sessionError}
+                                onRetry={store.checkSession}
+                            />
+                        )}
                     </div>
                 </AppRoot>
             </AdaptivityProvider>

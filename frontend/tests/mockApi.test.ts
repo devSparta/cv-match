@@ -120,4 +120,109 @@ equal(credentialsErrors[0].code, credentialsErrors[1].code, 'Нет пользо
 equal(credentialsErrors[0].message, credentialsErrors[1].message, 'Нет пользователя и неверный пароль имеют одинаковый message');
 equal(credentialsErrors[0].field, undefined, 'Неверный вход не раскрывает виноватое поле');
 
+async function expectAuthError(action: () => Promise<unknown>, code: string) {
+    let caught: unknown;
+
+    try {
+        await action();
+    } catch (error) {
+        caught = error;
+    }
+
+    assert(caught instanceof ApiError, 'Отказ авторизации содержит ApiError');
+
+    const error = caught as ApiError;
+
+    equal(error.status, 401, 'Отказ авторизации имеет статус 401');
+    equal(error.code, code, 'Причина отказа авторизации соответствует состоянию сеанса');
+}
+
+const credentials = {
+    email: 'learner-a@example.invalid',
+    password: 'synthetic-password',
+};
+
+let clock = 1000;
+
+const expiringApi = createMockApi(0, {
+    sessionTtlMs: 1000,
+    now: () => clock,
+});
+
+await expectAuthError(() => expiringApi.me(), 'unauthorized');
+await expiringApi.login(credentials);
+
+const savedAnalysis = await expiringApi.createAnalysis({ resumeFile: file, vacancyText: 'Go' });
+
+clock = 1999;
+
+equal((await expiringApi.me()).email, credentials.email, 'До срока окончания сеанс действует');
+
+const requestAtExpiry = expiringApi.me();
+
+clock = 2000;
+
+await expectAuthError(() => requestAtExpiry, 'session_expired');
+
+for (const action of [
+    () => expiringApi.me(),
+    () => expiringApi.listAnalyses(),
+    () => expiringApi.getAnalysis(savedAnalysis.analysis_id),
+    () => expiringApi.createAnalysis({ resumeFile: file, vacancyText: 'Expired creation' }),
+]) {
+    await expectAuthError(action, 'session_expired');
+}
+
+await expiringApi.login(credentials);
+
+equal((await expiringApi.listAnalyses()).items.length, 1, 'Отказ после истечения не создаёт анализ');
+
+clock = 2999;
+
+await expiringApi.me();
+
+clock = 3000;
+
+await expectAuthError(() => expiringApi.me(), 'session_expired');
+
+await expiringApi.logout();
+await expectAuthError(() => expiringApi.me(), 'unauthorized');
+await expiringApi.logout();
+await expiringApi.login(credentials);
+
+equal((await expiringApi.me()).email, credentials.email, 'Повторный вход создаёт новый действующий сеанс');
+
+const renewedLogin = expiringApi.login(credentials);
+const previousLogout = expiringApi.logout();
+
+await Promise.all([renewedLogin, previousLogout]);
+
+equal((await expiringApi.me()).email, credentials.email, 'Поздний выход из старого сеанса не отзывает новый');
+
+let defaultClock = 0;
+
+const defaultLifetimeApi = createMockApi(0, { now: () => defaultClock });
+
+await defaultLifetimeApi.login(credentials);
+
+defaultClock = 60 * 60 * 1000 - 1;
+
+await defaultLifetimeApi.me();
+
+defaultClock += 1;
+
+await expectAuthError(() => defaultLifetimeApi.me(), 'session_expired');
+
+for (const sessionTtlMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    let rejected = false;
+
+    try {
+        createMockApi(0, { sessionTtlMs });
+    } catch {
+        rejected = true;
+    }
+
+    assert(rejected, 'Неверная настройка срока сеанса отклоняется');
+}
+
 console.log('mock_api_tests=PASS');

@@ -1,6 +1,6 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 
-import { apiErrorField, apiErrorMessage } from '../api/apiError';
+import { ApiError, apiErrorField, apiErrorMessage } from '../api/apiError';
 import {
     hasFieldErrors,
     validateCreateInput,
@@ -28,11 +28,13 @@ export class CandidateStore {
     detail: AnalysisRecord | null = null;
     screen: Screen = 'login';
 
+    sessionState: AsyncState = 'idle';
     authState: AsyncState = 'idle';
     historyState: AsyncState = 'idle';
     createState: AsyncState = 'idle';
     detailState: AsyncState = 'idle';
 
+    sessionError = '';
     authError = '';
     historyError = '';
     createError = '';
@@ -59,8 +61,60 @@ export class CandidateStore {
         );
     }
 
+    get sessionBlocked(): boolean {
+        return this.sessionState === 'loading' || this.sessionState === 'error';
+    }
+
+    async checkSession(): Promise<boolean> {
+        if (this.sessionState === 'loading' || this.authState === 'loading' || this.createState === 'loading') {
+            return false;
+        }
+
+        const sessionVersion = this.sessionVersion;
+
+        this.sessionState = 'loading';
+        this.sessionError = '';
+
+        try {
+            const user = await this.api.me();
+
+            if (sessionVersion !== this.sessionVersion) {
+                return false;
+            }
+
+            runInAction(() => {
+                this.clearProtectedData();
+                this.user = user;
+                this.authState = 'success';
+                this.authError = '';
+                this.authNotice = '';
+                this.screen = 'list';
+                this.sessionState = 'success';
+            });
+
+            return true;
+        } catch (error) {
+            if (sessionVersion !== this.sessionVersion) {
+                return false;
+            }
+
+            runInAction(() => {
+                const expired = error instanceof ApiError && error.code === 'session_expired';
+
+                if (this.handleUnauthorized(error, expired)) {
+                    return;
+                }
+
+                this.sessionState = 'error';
+                this.sessionError = 'Не удалось связаться с сервисом. Повторите проверку.';
+            });
+
+            return false;
+        }
+    }
+
     setScreen(screen: Screen) {
-        if (this.authState === 'loading') {
+        if (this.sessionBlocked || this.authState === 'loading') {
             return;
         }
 
@@ -107,7 +161,7 @@ export class CandidateStore {
     }
 
     async register(email: string, password: string): Promise<boolean> {
-        if (this.authState === 'loading' || this.user !== null) {
+        if (this.sessionBlocked || this.authState === 'loading' || this.user !== null) {
             return false;
         }
 
@@ -144,7 +198,7 @@ export class CandidateStore {
     }
 
     async login(email: string, password: string): Promise<boolean> {
-        if (this.authState === 'loading' || this.user !== null) {
+        if (this.sessionBlocked || this.authState === 'loading' || this.user !== null) {
             return false;
         }
 
@@ -182,9 +236,11 @@ export class CandidateStore {
     }
 
     async logout(): Promise<boolean> {
-        if (this.authState === 'loading' || this.user === null) {
+        if (this.sessionBlocked || this.authState === 'loading' || this.user === null) {
             return false;
         }
+
+        const sessionVersion = this.sessionVersion;
 
         this.authState = 'loading';
         this.authError = '';
@@ -193,6 +249,10 @@ export class CandidateStore {
 
         try {
             await this.api.logout();
+
+            if (sessionVersion !== this.sessionVersion) {
+                return false;
+            }
 
             runInAction(() => {
                 this.clearProtectedData();
@@ -203,7 +263,15 @@ export class CandidateStore {
 
             return true;
         } catch (error) {
+            if (sessionVersion !== this.sessionVersion) {
+                return false;
+            }
+
             runInAction(() => {
+                if (this.handleUnauthorized(error)) {
+                    return;
+                }
+
                 this.authState = 'error';
                 this.authError = apiErrorMessage(error, 'Не удалось выйти. Попробуйте ещё раз.');
             });
@@ -213,7 +281,7 @@ export class CandidateStore {
     }
 
     async loadHistory(): Promise<boolean> {
-        if (this.user === null || this.authState === 'loading') {
+        if (this.sessionBlocked || this.user === null || this.authState === 'loading') {
             return false;
         }
 
@@ -242,6 +310,10 @@ export class CandidateStore {
             }
 
             runInAction(() => {
+                if (this.handleUnauthorized(error)) {
+                    return;
+                }
+
                 this.historyState = 'error';
                 this.historyError = apiErrorMessage(error, 'Не удалось загрузить историю. Повторите запрос.');
             });
@@ -251,7 +323,7 @@ export class CandidateStore {
     }
 
     async createAnalysis(input: CreateAnalysisInput): Promise<boolean> {
-        if (this.user === null || this.authState === 'loading' || this.createState === 'loading') {
+        if (this.sessionBlocked || this.user === null || this.authState === 'loading' || this.createState === 'loading') {
             return false;
         }
 
@@ -297,6 +369,10 @@ export class CandidateStore {
             }
 
             runInAction(() => {
+                if (this.handleUnauthorized(error)) {
+                    return;
+                }
+
                 this.createState = 'error';
                 this.setCreateError(error, 'Не удалось выполнить анализ. Попробуйте ещё раз.');
             });
@@ -306,7 +382,7 @@ export class CandidateStore {
     }
 
     async selectAnalysis(analysisId: string): Promise<boolean> {
-        if (this.user === null || this.authState === 'loading') {
+        if (this.sessionBlocked || this.user === null || this.authState === 'loading') {
             return false;
         }
 
@@ -338,12 +414,35 @@ export class CandidateStore {
             }
 
             runInAction(() => {
+                if (this.handleUnauthorized(error)) {
+                    return;
+                }
+
                 this.detailState = 'error';
                 this.detailError = apiErrorMessage(error, 'Не удалось загрузить результат. Повторите запрос.');
             });
 
             return false;
         }
+    }
+
+    private handleUnauthorized(error: unknown, showMessage: boolean = true): boolean {
+        if (!(error instanceof ApiError) || error.status !== 401) {
+            return false;
+        }
+
+        this.clearProtectedData();
+        this.user = null;
+        this.sessionState = 'success';
+        this.sessionError = '';
+        this.authState = 'idle';
+        this.authNotice = '';
+        this.authError = showMessage
+            ? apiErrorMessage(error, 'Не удалось подтвердить вход. Войдите снова.')
+            : '';
+        this.screen = 'login';
+
+        return true;
     }
 
     private setAuthError(error: unknown, fallback: string) {

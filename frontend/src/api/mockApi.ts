@@ -15,6 +15,11 @@ import type {
 
 export type { CandidateApi } from '../types/candidate';
 
+export type MockApiOptions = {
+    sessionTtlMs?: number;
+    now?: () => number;
+};
+
 type ApiMethod = keyof CandidateApi;
 
 type MockCandidateApi = CandidateApi & {
@@ -24,6 +29,11 @@ type MockCandidateApi = CandidateApi & {
 type MockAccount = {
     user: CandidateUser;
     password: string;
+};
+
+type MockSession = {
+    user: CandidateUser;
+    expiresAt: number;
 };
 
 type StoredAnalysis = {
@@ -40,13 +50,23 @@ function copyAnalysis(analysis: AnalysisRecord): AnalysisRecord {
     };
 }
 
-export function createMockApi(delayMs: number = 700): MockCandidateApi {
+export function createMockApi(
+    delayMs: number = 700,
+    options: MockApiOptions = {},
+): MockCandidateApi {
+    const sessionTtlMs = options.sessionTtlMs ?? 60 * 60 * 1000;
+    const now = options.now ?? Date.now;
+
+    if (!Number.isFinite(sessionTtlMs) || sessionTtlMs <= 0) {
+        throw new Error('Mock sessionTtlMs must be a positive finite number');
+    }
+
     const trainingUser: CandidateUser = {
         user_id: '1',
         email: 'learner-a@example.invalid',
     };
 
-    let currentUser: CandidateUser | null = null;
+    let currentSession: MockSession | null = null;
     let nextAnalysisId = 1;
     let nextUserId = 2;
 
@@ -74,19 +94,23 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
     }
 
     async function authorizedRequest(method: ApiMethod): Promise<CandidateUser> {
-        const user = currentUser;
+        const session = currentSession;
 
         await simulateRequest(method);
 
-        if (user === null) {
+        if (session === null) {
             throw new ApiError('unauthorized', 'Mock user is missing', 401);
         }
 
-        if (currentUser !== user) {
+        if (currentSession !== session) {
             throw new ApiError('session_expired', 'Mock session changed', 401);
         }
 
-        return user;
+        if (now() >= session.expiresAt) {
+            throw new ApiError('session_expired', 'Mock session expired', 401);
+        }
+
+        return session.user;
     }
 
     return {
@@ -131,9 +155,12 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
                 throw new ApiError('invalid_credentials', 'Invalid credentials', 401);
             }
 
-            currentUser = { ...account.user };
+            currentSession = {
+                user: { ...account.user },
+                expiresAt: now() + sessionTtlMs,
+            };
 
-            return { ...currentUser };
+            return { ...currentSession.user };
         },
 
         async me() {
@@ -143,12 +170,12 @@ export function createMockApi(delayMs: number = 700): MockCandidateApi {
         },
 
         async logout() {
-            const user = currentUser;
+            const session = currentSession;
 
             await simulateRequest('logout');
 
-            if (currentUser === user) {
-                currentUser = null;
+            if (currentSession === session) {
+                currentSession = null;
             }
         },
 

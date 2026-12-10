@@ -1,6 +1,6 @@
 import { ApiError } from '../src/api/apiError';
 import { CandidateStore } from '../src/state/candidateStore';
-import type { CandidateApi } from '../src/api/mockApi';
+import { createMockApi, type CandidateApi } from '../src/api/mockApi';
 import { assert, equal } from './assert';
 
 // Отложенный Promise позволяет проверить защиту от позднего ответа.
@@ -340,5 +340,305 @@ equal(emailConflictStore.authError, '', 'Ошибка email не дублиру�
 emailConflictStore.clearAuthFieldError('email');
 
 equal(emailConflictStore.authFieldErrors.email, undefined, 'Редактирование email очищает прежний отказ');
+
+const pendingSession = deferred<Awaited<ReturnType<CandidateApi['me']>>>();
+let sessionChecks = 0;
+let blockedLoginCalls = 0;
+
+const sessionStore = new CandidateStore({
+    ...api,
+    me: () => {
+        sessionChecks += 1;
+
+        return pendingSession.promise;
+    },
+    login: async (input) => {
+        blockedLoginCalls += 1;
+
+        return api.login(input);
+    },
+});
+
+equal(sessionStore.sessionState, 'idle', 'До проверки вход ещё не подтверждён');
+
+const sessionCheck = sessionStore.checkSession();
+
+equal(sessionStore.sessionState, 'loading', 'Проверка сразу показывает ожидание');
+equal(sessionStore.user, null, 'До ответа пользователь не считается вошедшим');
+equal(await sessionStore.checkSession(), false, 'Параллельная проверка не запускается');
+equal(sessionChecks, 1, 'Повтор эффекта не создаёт второй запрос me');
+
+sessionStore.setScreen('register');
+
+equal(sessionStore.screen, 'login', 'Во время проверки панели не переключаются');
+equal(await sessionStore.login('learner-a@example.invalid', 'synthetic-password'), false, 'Вход ждёт завершения проверки');
+equal(blockedLoginCalls, 0, 'Проверка и вход не вызывают API одновременно');
+
+pendingSession.resolve(await api.me());
+
+equal(await sessionCheck, true, 'Действующий сеанс подтверждается');
+equal(sessionStore.sessionState, 'success', 'Проверка завершена');
+equal(sessionStore.screen, 'list', 'Подтверждённый вход открывает рабочее пространство');
+equal(sessionStore.user?.user_id, '1', 'Проверка сохраняет пользователя');
+
+const anonymousStore = new CandidateStore({
+    ...api,
+    me: async () => {
+        throw new ApiError('unauthorized', 'No session', 401);
+    },
+});
+
+equal(await anonymousStore.checkSession(), false, 'Нет сеанса не считается входом');
+equal(anonymousStore.sessionState, 'success', 'Отсутствие сеанса завершает проверку');
+equal(anonymousStore.sessionError, '', 'Обычный гость не получает ошибку сервиса');
+equal(anonymousStore.authError, '', 'Первое открытие входа не пугает гостя ошибкой');
+equal(anonymousStore.screen, 'login', 'Гостю доступен вход');
+
+let bootstrapAttempts = 0;
+
+const retrySessionStore = new CandidateStore({
+    ...api,
+    me: async () => {
+        bootstrapAttempts += 1;
+
+        if (bootstrapAttempts === 1) {
+            throw new Error('Private SQL details');
+        }
+
+        return api.me();
+    },
+});
+
+await retrySessionStore.checkSession();
+
+equal(retrySessionStore.sessionState, 'error', 'Сбой сервиса отличается от гостевого входа');
+assert(retrySessionStore.sessionError !== '', 'Есть причина и действие повтора');
+assert(!retrySessionStore.sessionError.includes('SQL'), 'Внутренние детали не показываются');
+equal(await retrySessionStore.register('new@example.invalid', 'synthetic-password'), false, 'До успешной проверки регистрация не запускается');
+
+equal(await retrySessionStore.checkSession(), true, 'Проверку можно повторить после сбоя');
+equal(retrySessionStore.sessionError, '', 'Повтор очищает старую ошибку проверки');
+equal(retrySessionStore.sessionState, 'success', 'Успешный повтор открывает приложение');
+
+const historyBeforeExpiry = deferred<Awaited<ReturnType<CandidateApi['listAnalyses']>>>();
+
+const expiredBootstrapStore = new CandidateStore({
+    ...api,
+    me: async () => {
+        throw new ApiError('session_expired', 'Expired mock session', 401);
+    },
+    listAnalyses: () => historyBeforeExpiry.promise,
+});
+
+await expiredBootstrapStore.login('learner-a@example.invalid', 'synthetic-password');
+await expiredBootstrapStore.selectAnalysis('1');
+
+const obsoleteHistory = expiredBootstrapStore.loadHistory();
+
+await expiredBootstrapStore.checkSession();
+
+historyBeforeExpiry.resolve({ items: [await api.getAnalysis('1')] });
+await obsoleteHistory;
+
+equal(expiredBootstrapStore.sessionState, 'success', 'Истёкший сеанс завершает проверку');
+equal(expiredBootstrapStore.user, null, 'Пользователь сбрасывается после подтверждённого 401');
+equal(expiredBootstrapStore.detail, null, 'Защищённый результат удаляется');
+equal(expiredBootstrapStore.items.length, 0, 'Поздняя история не возвращает данные после 401');
+equal(expiredBootstrapStore.screen, 'login', 'Истечение открывает вход');
+assert(expiredBootstrapStore.authError.includes('истёк'), 'На входе объясняется истечение срока');
+
+for (const status of [403, 500]) {
+    const unavailableSessionStore = new CandidateStore({
+        ...api,
+        me: async () => {
+            throw new ApiError('internal_error', 'Private path', status);
+        },
+    });
+
+    await unavailableSessionStore.login('learner-a@example.invalid', 'synthetic-password');
+    await unavailableSessionStore.selectAnalysis('1');
+    await unavailableSessionStore.checkSession();
+
+    equal(unavailableSessionStore.sessionState, 'error', 'Отказ без 401 предлагает повтор проверки');
+    equal(unavailableSessionStore.user?.user_id, '1', 'Сбой проверки не отбрасывает известного пользователя');
+    equal(unavailableSessionStore.detail?.analysis_id, '1', 'Сбой проверки сохраняет полученные данные');
+    equal(unavailableSessionStore.screen, 'detail', 'Сбой проверки не подменяет экран входом');
+}
+
+for (const status of [401, 403, 500]) {
+    for (const method of ['listAnalyses', 'createAnalysis', 'getAnalysis', 'logout'] as const) {
+        const controlledApi: CandidateApi = {
+            ...api,
+            listAnalyses: async () => ({ items: [await api.getAnalysis('1')] }),
+        };
+
+        const protectedStore = new CandidateStore(controlledApi);
+
+        await protectedStore.checkSession();
+        await protectedStore.loadHistory();
+        await protectedStore.selectAnalysis('1');
+
+        const code = status === 401
+            ? 'session_expired'
+            : status === 403 ? 'forbidden' : 'internal_error';
+
+        controlledApi[method] = async () => {
+            throw new ApiError(code, 'Private SQL details', status);
+        };
+
+        let result = true;
+        let expectedScreen = 'detail';
+
+        switch (method) {
+            case 'listAnalyses':
+                protectedStore.setScreen('list');
+                expectedScreen = 'list';
+                result = await protectedStore.loadHistory();
+                break;
+            case 'createAnalysis':
+                protectedStore.setScreen('create');
+                expectedScreen = 'create';
+                result = await protectedStore.createAnalysis(payload);
+                break;
+            case 'getAnalysis':
+                result = await protectedStore.selectAnalysis('1');
+                break;
+            case 'logout':
+                result = await protectedStore.logout();
+                break;
+        }
+
+        equal(result, false, 'Отказ защищённой операции не считается успехом');
+
+        if (status === 401) {
+            equal(protectedStore.user, null, '401 удаляет пользователя');
+            equal(protectedStore.screen, 'login', '401 открывает вход из любой защищённой операции');
+            equal(protectedStore.sessionState, 'success', 'После 401 проверка не блокирует форму входа');
+            equal(protectedStore.authState, 'idle', 'После 401 вход доступен');
+            equal(protectedStore.items.length, 0, '401 очищает историю');
+            equal(protectedStore.detail, null, '401 очищает результат');
+            equal(protectedStore.selectedId, null, '401 очищает выбранный ID');
+            equal(protectedStore.historyState, 'idle', '401 сбрасывает состояние истории');
+            equal(protectedStore.createState, 'idle', '401 сбрасывает состояние создания');
+            equal(protectedStore.detailState, 'idle', '401 сбрасывает состояние результата');
+            assert(protectedStore.authError.includes('истёк'), 'Причина 401 видна на входе');
+        } else {
+            equal(protectedStore.user?.user_id, '1', '403 и 500 не завершают сеанс');
+            equal(protectedStore.screen, expectedScreen, '403 и 500 сохраняют текущий экран');
+            equal(protectedStore.items.length, 1, '403 и 500 сохраняют историю');
+            assert(![
+                protectedStore.authError,
+                protectedStore.historyError,
+                protectedStore.createError,
+                protectedStore.detailError,
+            ].join(' ').includes('SQL'), 'Техническое сообщение не раскрывается');
+        }
+    }
+}
+
+const invalidLoginStore = new CandidateStore({
+    ...api,
+    login: async () => {
+        throw new ApiError('invalid_credentials', 'Invalid credentials', 401);
+    },
+});
+
+await invalidLoginStore.login('learner-a@example.invalid', 'wrong-password');
+
+equal(invalidLoginStore.authState, 'error', '401 при неверном пароле остаётся ошибкой входа');
+assert(invalidLoginStore.authError.includes('email или пароль'), 'Неверный пароль не выдаётся за истечение сеанса');
+
+const currentUserAfterLogin = {
+    user_id: '2',
+    email: 'learner-b@example.invalid',
+};
+
+const lateProtectedHistory = deferred<Awaited<ReturnType<CandidateApi['listAnalyses']>>>();
+const lateProtectedDetail = deferred<Awaited<ReturnType<CandidateApi['getAnalysis']>>>();
+const lateProtectedCreation = deferred<Awaited<ReturnType<CandidateApi['createAnalysis']>>>();
+
+const protectedRaceStore = new CandidateStore({
+    ...api,
+    login: async () => currentUserAfterLogin,
+    listAnalyses: () => lateProtectedHistory.promise,
+    getAnalysis: () => lateProtectedDetail.promise,
+    createAnalysis: () => lateProtectedCreation.promise,
+    logout: async () => {
+        throw new ApiError('unauthorized', 'Session revoked', 401);
+    },
+});
+
+await protectedRaceStore.checkSession();
+protectedRaceStore.setScreen('create');
+
+const oldCreation = protectedRaceStore.createAnalysis(payload);
+const oldHistory = protectedRaceStore.loadHistory();
+const oldDetail = protectedRaceStore.selectAnalysis('1');
+
+await protectedRaceStore.logout();
+
+assert(protectedRaceStore.authError.includes('Войдите'), 'Общий 401 предлагает войти снова');
+
+await protectedRaceStore.login(currentUserAfterLogin.email, 'synthetic-password');
+
+lateProtectedCreation.resolve(await api.createAnalysis(payload));
+lateProtectedHistory.resolve({ items: [await api.getAnalysis('1')] });
+lateProtectedDetail.reject(new ApiError('session_expired', 'Old session', 401));
+
+await Promise.all([oldCreation, oldHistory, oldDetail]);
+
+equal(protectedRaceStore.user?.user_id, '2', 'Поздний 401 не завершает новый вход');
+equal(protectedRaceStore.screen, 'list', 'Позднее создание не переключает экран нового пользователя');
+equal(protectedRaceStore.detail, null, 'Старый результат не возвращается после повторного входа');
+equal(protectedRaceStore.items.length, 0, 'Старая история не возвращается после повторного входа');
+equal(protectedRaceStore.authError, '', 'Старый отказ не заменяет успешный вход');
+
+for (const failure of [false, true]) {
+    const pendingOldLogout = deferred<void>();
+    const pendingExpiredHistory = deferred<Awaited<ReturnType<CandidateApi['listAnalyses']>>>();
+
+    const logoutExpiryStore = new CandidateStore({
+        ...api,
+        login: async () => currentUserAfterLogin,
+        listAnalyses: () => pendingExpiredHistory.promise,
+        logout: () => pendingOldLogout.promise,
+    });
+
+    await logoutExpiryStore.checkSession();
+
+    const expiringHistory = logoutExpiryStore.loadHistory();
+    const obsoleteLogout = logoutExpiryStore.logout();
+
+    pendingExpiredHistory.reject(new ApiError('session_expired', 'Session expired', 401));
+    await expiringHistory;
+    await logoutExpiryStore.login(currentUserAfterLogin.email, 'synthetic-password');
+
+    if (failure) {
+        pendingOldLogout.reject(new Error('Old logout failed'));
+    } else {
+        pendingOldLogout.resolve();
+    }
+
+    await obsoleteLogout;
+
+    equal(logoutExpiryStore.user?.user_id, '2', 'Поздний выход не сбрасывает новый сеанс после 401');
+    equal(logoutExpiryStore.authState, 'success', 'Поздний выход не меняет состояние нового входа');
+    equal(logoutExpiryStore.authError, '', 'Поздний отказ выхода не появляется у нового пользователя');
+}
+
+let expiryClock = 0;
+
+const timedMock = createMockApi(0, { sessionTtlMs: 1000, now: () => expiryClock });
+const timedStore = new CandidateStore(timedMock);
+
+await timedStore.checkSession();
+await timedStore.login('learner-a@example.invalid', 'synthetic-password');
+
+expiryClock = 1000;
+
+await timedStore.loadHistory();
+
+equal(timedStore.screen, 'login', 'Настоящее истечение mock API открывает вход');
+assert(timedStore.authError.includes('истёк'), 'Причина истечения mock API сохраняется');
 
 console.log('candidate_store_tests=PASS');
