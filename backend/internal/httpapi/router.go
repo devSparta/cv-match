@@ -40,6 +40,7 @@ func (app *App) Routes() http.Handler {
 	handleProtected("GET /api/v1/resumes/{resume_id}/file", app.downloadResume)
 	handleProtected("DELETE /api/v1/resumes/{resume_id}", app.deleteResume)
 	handleProtected("POST /api/v1/analyses", app.startAnalysis)
+	handleProtected("GET /api/v1/analyses", app.listAnalyses)
 	handleProtected("GET /api/v1/analyses/{job_id}", app.getAnalysisStatus)
 
 	return withRequestID(withRoutingErrors(mux))

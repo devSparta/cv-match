@@ -95,7 +95,8 @@ func TestProtectedHandlersReadOnlyContext(t *testing.T) {
 }
 
 func TestWithAuthContextAndSingleSessionCheck(t *testing.T) {
-	app, _ := newTestApp(t)
+	app, mock := newTestApp(t)
+	expectCurrentUserEmail(mock, "7", testEmail)
 	pair, err := app.Sessions.CreatePair("7")
 	if err != nil {
 		t.Fatal(err)

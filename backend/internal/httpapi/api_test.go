@@ -20,6 +20,12 @@ import (
 const testEmail = "learner-a@example.invalid"
 const testPassword = "training-password-123"
 const testUserQuery = "SELECT user_id, password_hash FROM users WHERE email = $1"
+const currentUserEmailQuery = "SELECT email FROM users WHERE user_id = $1"
+
+func expectCurrentUserEmail(mock sqlmock.Sqlmock, userID string, email string) {
+	mock.ExpectQuery(currentUserEmailQuery).WithArgs(userID).
+		WillReturnRows(sqlmock.NewRows([]string{"email"}).AddRow(email))
+}
 
 func newTestApp(t *testing.T) (*App, sqlmock.Sqlmock) {
 	t.Helper()
@@ -169,18 +175,21 @@ func TestAuthLifecycle(t *testing.T) {
 		t.Fatal("session lifetime is not one hour")
 	}
 
+	expectCurrentUserEmail(mock, "1", testEmail)
 	w = authHTTPRequest(app, http.MethodGet, "/api/v1/me", "", cookie)
 	if w.Code != http.StatusOK {
 		t.Fatalf("me status: got %d", w.Code)
 	}
 	checkRequestID(t, w)
+	checkPublicResponse(t, w.Body.Bytes(), "CurrentUser")
 	var user struct {
 		UserID string `json:"user_id"`
+		Email  string `json:"email"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &user); err != nil {
 		t.Fatal(err)
 	}
-	if user.UserID != "1" {
+	if user.UserID != "1" || user.Email != testEmail {
 		t.Fatal("wrong current user")
 	}
 
@@ -199,6 +208,31 @@ func TestAuthLifecycle(t *testing.T) {
 
 	w = authHTTPRequest(app, http.MethodGet, "/api/v1/me", "", cookie)
 	checkAPIError(t, w, http.StatusUnauthorized, "unauthorized")
+}
+
+func TestCurrentUserLookupFailure(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			app, mock := newTestApp(t)
+			token, err := app.Sessions.Create("7", time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			lookup := mock.ExpectQuery(currentUserEmailQuery).WithArgs("7")
+			code := "internal_error"
+			if status == http.StatusUnauthorized {
+				lookup.WillReturnRows(sqlmock.NewRows([]string{"email"}))
+				code = "unauthorized"
+			} else {
+				lookup.WillReturnError(errors.New("database unavailable"))
+			}
+
+			cookie := &http.Cookie{Name: "edu_session", Value: token}
+			w := authHTTPRequest(app, http.MethodGet, "/api/v1/me", "", cookie)
+			checkAPIError(t, w, status, code)
+		})
+	}
 }
 
 func TestLoginErrors(t *testing.T) {

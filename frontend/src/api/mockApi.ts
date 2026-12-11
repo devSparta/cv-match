@@ -61,7 +61,7 @@ export function createMockApi(
         throw new Error('Mock sessionTtlMs must be a positive finite number');
     }
 
-    const trainingUser: CandidateUser = {
+    const trainingUser = {
         user_id: '1',
         email: 'learner-a@example.invalid',
     };

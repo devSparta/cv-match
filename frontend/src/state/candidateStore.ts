@@ -18,8 +18,17 @@ import type {
     CandidateApi,
     CandidateUser,
     CreateAnalysisInput,
+    CreatePhase,
     Screen,
 } from '../types/candidate';
+
+type InterruptedScreen = {
+    userId: string;
+    screen: Screen;
+    analysisId: string | null;
+    resumeFile: File | null;
+    vacancyText: string;
+};
 
 export class CandidateStore {
     user: CandidateUser | null = null;
@@ -27,6 +36,9 @@ export class CandidateStore {
     selectedId: string | null = null;
     detail: AnalysisRecord | null = null;
     screen: Screen = 'login';
+    resumeFile: File | null = null;
+    vacancyText = '';
+    createPhase: CreatePhase = 'uploading';
 
     sessionState: AsyncState = 'idle';
     authState: AsyncState = 'idle';
@@ -47,15 +59,20 @@ export class CandidateStore {
     private sessionVersion = 0;
     private historyRequest = 0;
     private detailRequest = 0;
+    private interrupted: InterruptedScreen | null = null;
+    private createController: AbortController | null = null;
 
     constructor(private readonly api: CandidateApi) {
-        makeAutoObservable<this, 'api' | 'sessionVersion' | 'historyRequest' | 'detailRequest'>(
+        makeAutoObservable<this, 'api' | 'sessionVersion' | 'historyRequest' | 'detailRequest' |
+            'interrupted' | 'createController'>(
             this,
             {
                 api: false,
                 sessionVersion: false,
                 historyRequest: false,
                 detailRequest: false,
+                interrupted: false,
+                createController: false,
             },
             { autoBind: true },
         );
@@ -83,12 +100,16 @@ export class CandidateStore {
             }
 
             runInAction(() => {
-                this.clearProtectedData();
+                if (this.user?.user_id !== user.user_id) {
+                    this.clearProtectedData();
+                    this.user = null;
+                    this.screen = 'list';
+                }
+
                 this.user = user;
                 this.authState = 'success';
                 this.authError = '';
                 this.authNotice = '';
-                this.screen = 'list';
                 this.sessionState = 'success';
             });
 
@@ -99,14 +120,15 @@ export class CandidateStore {
             }
 
             runInAction(() => {
-                const expired = error instanceof ApiError && error.code === 'session_expired';
+                const expired = this.user !== null || error instanceof ApiError &&
+                    (error.code === 'session_expired' || error.code === 'refresh_expired');
 
                 if (this.handleUnauthorized(error, expired)) {
                     return;
                 }
 
                 this.sessionState = 'error';
-                this.sessionError = 'Не удалось связаться с сервисом. Повторите проверку.';
+                this.sessionError = apiErrorMessage(error, 'Не удалось связаться с сервисом. Повторите проверку.');
             });
 
             return false;
@@ -139,6 +161,11 @@ export class CandidateStore {
             this.authFieldErrors = {};
         }
 
+        if (this.screen === 'create' && screen !== 'create' && this.createState !== 'loading') {
+            this.resumeFile = null;
+            this.vacancyText = '';
+        }
+
         if (screen === 'create' && this.screen !== 'create' && this.createState !== 'loading') {
             this.createState = 'idle';
             this.createError = '';
@@ -152,6 +179,16 @@ export class CandidateStore {
         delete this.authFieldErrors[field];
 
         this.authError = '';
+    }
+
+    setResumeFile(file: File | null) {
+        this.resumeFile = file;
+        this.clearCreateFieldError('file');
+    }
+
+    setVacancyText(text: string) {
+        this.vacancyText = text;
+        this.clearCreateFieldError('vacancy_text');
     }
 
     clearCreateFieldError(field: CreateField) {
@@ -216,13 +253,24 @@ export class CandidateStore {
 
         try {
             const user = await this.api.login({ email: email.trim(), password });
+            const interrupted = this.interrupted?.userId === user.user_id ? this.interrupted : null;
 
             runInAction(() => {
                 this.clearProtectedData();
+                this.interrupted = null;
                 this.user = user;
                 this.authState = 'success';
-                this.screen = 'list';
+                this.screen = interrupted?.screen ?? 'list';
+
+                if (interrupted?.screen === 'create') {
+                    this.resumeFile = interrupted.resumeFile;
+                    this.vacancyText = interrupted.vacancyText;
+                }
             });
+
+            if (interrupted?.screen === 'detail' && interrupted.analysisId !== null) {
+                void this.selectAnalysis(interrupted.analysisId);
+            }
 
             return true;
         } catch (error) {
@@ -257,6 +305,7 @@ export class CandidateStore {
             runInAction(() => {
                 this.clearProtectedData();
                 this.user = null;
+                this.interrupted = null;
                 this.authState = 'idle';
                 this.screen = 'login';
             });
@@ -340,10 +389,20 @@ export class CandidateStore {
             return false;
         }
 
+        const controller = new AbortController();
+        this.createController = controller;
+        this.createPhase = 'uploading';
         this.createState = 'loading';
 
         try {
-            const record = await this.api.createAnalysis(input);
+            const record = await this.api.createAnalysis(input, {
+                signal: controller.signal,
+                onPhase: (phase) => {
+                    if (this.createController === controller) {
+                        runInAction(() => { this.createPhase = phase; });
+                    }
+                },
+            });
 
             if (sessionVersion !== this.sessionVersion) {
                 return false;
@@ -351,6 +410,8 @@ export class CandidateStore {
 
             runInAction(() => {
                 this.createState = 'success';
+                this.resumeFile = null;
+                this.vacancyText = '';
 
                 if (screen === this.screen && detailRequest === this.detailRequest) {
                     this.detailRequest += 1;
@@ -378,6 +439,12 @@ export class CandidateStore {
             });
 
             return false;
+        } finally {
+            runInAction(() => {
+                if (this.createController === controller) {
+                    this.createController = null;
+                }
+            });
         }
     }
 
@@ -431,6 +498,16 @@ export class CandidateStore {
             return false;
         }
 
+        if (this.user !== null) {
+            this.interrupted = {
+                userId: this.user.user_id,
+                screen: this.screen,
+                analysisId: this.selectedId,
+                resumeFile: this.resumeFile,
+                vacancyText: this.vacancyText,
+            };
+        }
+
         this.clearProtectedData();
         this.user = null;
         this.sessionState = 'success';
@@ -478,6 +555,10 @@ export class CandidateStore {
         this.historyRequest += 1;
         this.detailRequest += 1;
 
+        this.createController?.abort();
+        this.createController = null;
+        this.resumeFile = null;
+        this.vacancyText = '';
         this.items = [];
         this.selectedId = null;
         this.detail = null;

@@ -12,6 +12,12 @@ export class ApiError extends Error {
 }
 
 const messages = new Map<string, string>([
+    ['network_error', 'Нет связи с сервисом. Проверьте подключение и попробуйте снова.'],
+    ['request_timeout', 'Сервис долго не отвечает. Попробуйте ещё раз.'],
+    ['analysis_wait_timeout', 'Анализ ещё не завершился. Нажмите «Повторить анализ», чтобы проверить результат.'],
+    ['analysis_timeout', 'Анализ не уложился в отведённое время. Попробуйте запустить его снова.'],
+    ['analysis_interrupted', 'Анализ был прерван. Запустите его ещё раз.'],
+    ['resume_unavailable', 'Резюме стало недоступно. Загрузите файл заново.'],
     ['invalid_credentials', 'Не подошли email или пароль. Проверьте раскладку и попробуйте снова.'],
     ['email_exists', 'Этот email уже зарегистрирован. Войдите или укажите другой.'],
     ['payload_too_large', 'Файл больше 2 МБ. Выберите файл меньшего размера.'],
@@ -79,7 +85,7 @@ export function apiErrorField(error: unknown): string | undefined {
         return undefined;
     }
 
-    if ([400, 409, 413, 415, 422].includes(error.status)) {
+    if ([400, 409, 410, 413, 415, 422].includes(error.status)) {
         return error.field;
     }
 

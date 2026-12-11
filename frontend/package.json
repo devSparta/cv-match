@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test:api": "tsx tests/mockApi.test.ts",
+    "test:api": "tsx tests/mockApi.test.ts && tsx tests/httpApi.test.ts && tsx tests/scorePresentation.test.ts",
     "test:store": "tsx tests/candidateStore.test.ts",
     "test:forms": "tsx tests/forms.test.ts"
   },

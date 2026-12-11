@@ -158,6 +158,9 @@
           },
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -594,6 +597,41 @@
       }
     },
     "/api/v1/analyses": {
+      "get": {
+        "operationId": "listAnalyses",
+        "summary": "Получить историю анализов",
+        "description": "До 50 последних завершённых анализов текущего пользователя для резюме с действующим сроком хранения.",
+        "responses": {
+          "200": {
+            "description": "История, от новых записей к старым",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "$ref": "#/components/schemas/AnalysisHistoryItem"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "post": {
         "operationId": "startAnalysis",
         "summary": "Создать или получить фоновую задачу анализа",
@@ -949,6 +987,34 @@
       }
     },
     "schemas": {
+      "AnalysisHistoryItem": {
+        "type": "object",
+        "required": [
+          "analysis_id",
+          "vacancy_text",
+          "created_at",
+          "score_source",
+          "result"
+        ],
+        "properties": {
+          "analysis_id": {
+            "type": "string"
+          },
+          "vacancy_text": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "score_source": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/AnalysisResult"
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "required": [
@@ -970,12 +1036,18 @@
       "CurrentUser": {
         "type": "object",
         "required": [
-          "user_id"
+          "user_id",
+          "email"
         ],
         "properties": {
           "user_id": {
             "type": "string",
             "example": "1"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "learner-a@example.invalid"
           }
         }
       },
@@ -1171,6 +1243,39 @@
         }
       },
       "AnalysisResult": {
+        "x-score-interpretation": {
+          "measurement": "Доля учтённых требований вакансии, подтверждённых в резюме. Значение 100 допустимо, только если подтверждены все учтённые требования.",
+          "exclusions": "Оценка не измеряет качество кандидата, вероятность приглашения или его место среди других кандидатов.",
+          "range": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "source": "Пороги основаны на сравнении с половиной и со всем набором требований.",
+          "bands": [
+            {
+              "min": 0,
+              "max": 49,
+              "label": "В резюме подтверждено меньше половины требований"
+            },
+            {
+              "min": 50,
+              "max": 50,
+              "label": "В резюме подтверждено около половины требований"
+            },
+            {
+              "min": 51,
+              "max": 99,
+              "label": "В резюме подтверждено больше половины требований"
+            },
+            {
+              "min": 100,
+              "max": 100,
+              "label": "В резюме подтверждены все учтённые требования"
+            }
+          ],
+          "unavailable": "При низкой уверенности числовая оценка скрыта. Интерфейс показывает доступный разбор. Текущий контракт сервиса оценки содержит только число; сигнал уверенности и разбор нужно согласовать перед подключением модели."
+        },
         "type": "object",
         "required": [
           "score"

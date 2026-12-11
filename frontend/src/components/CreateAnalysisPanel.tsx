@@ -14,6 +14,7 @@ import {
 import type { CandidateStore } from '../state/candidateStore';
 import ErrorMessage from './ErrorMessage';
 import { formatFileSize, validateResumeFile, validateVacancyText } from '../validation/forms';
+import type { CreatePhase } from '../types/candidate';
 
 import './CreateAnalysisPanel.css';
 
@@ -21,9 +22,16 @@ type CreateAnalysisPanelProps = {
     store: CandidateStore;
 };
 
+const phaseMessages: Record<CreatePhase, string> = {
+    uploading: 'Загружаем резюме…',
+    parsing: 'Резюме загружено. Извлекаем текст…',
+    starting: 'Запускаем анализ…',
+    queued: 'Анализ в очереди. Ждём начала…',
+    analyzing: 'Сравниваем резюме с вакансией…',
+};
+
 const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: CreateAnalysisPanelProps) {
-    const [resumeFile, setResumeFile] = useState<File | null>(null);
-    const [vacancyText, setVacancyText] = useState('');
+    const { resumeFile, vacancyText } = store;
 
     const [fileTouched, setFileTouched] = useState(false);
     const [vacancyTouched, setVacancyTouched] = useState(false);
@@ -38,8 +46,8 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
     const fileError = fileValidationError || store.createFieldErrors.file || '';
     const vacancyError = vacancyValidationError || store.createFieldErrors.vacancy_text || '';
 
-    const showFileError = fileTouched && fileError !== '';
-    const showVacancyError = vacancyTouched && vacancyError !== '';
+    const showFileError = (fileTouched || Boolean(store.createFieldErrors.file)) && fileError !== '';
+    const showVacancyError = (vacancyTouched || Boolean(store.createFieldErrors.vacancy_text)) && vacancyError !== '';
 
     const isLoading = store.createState === 'loading';
     const canSubmit = fileValidationError === '' && vacancyValidationError === '';
@@ -53,8 +61,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
     }
 
     function selectFile(file: File) {
-        setResumeFile(file);
-        store.clearCreateFieldError('file');
+        store.setResumeFile(file);
         setSelectionError('');
         setFileTouched(true);
     }
@@ -111,8 +118,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
     }
 
     function removeFile() {
-        setResumeFile(null);
-        store.clearCreateFieldError('file');
+        store.setResumeFile(null);
         setSelectionError('');
         setFileTouched(false);
 
@@ -163,7 +169,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                         top="Файл резюме"
                         htmlFor="analysis-resume"
                         status={showFileError ? 'error' : 'default'}
-                        bottom={showFileError ? fileError : 'TXT, PDF или DOCX. Размер - до 2 МБ.'}
+                        bottom={showFileError ? fileError : 'TXT, PDF или DOCX. Размер до 2 МБ.'}
                         bottomId="analysis-resume-description"
                     >
                         <div className="analysis-drop-area">
@@ -265,8 +271,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                             aria-invalid={showVacancyError}
                             aria-describedby="analysis-vacancy-description"
                             onChange={(event) => {
-                                setVacancyText(event.currentTarget.value);
-                                store.clearCreateFieldError('vacancy_text');
+                                store.setVacancyText(event.currentTarget.value);
                             }}
                             onBlur={() => setVacancyTouched(true)}
                         />
@@ -278,7 +283,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
 
                     {isLoading && (
                         <p className="analysis-progress" role="status" aria-live="polite">
-                            Сравниваем резюме с вакансией… Дождитесь результата.
+                            {phaseMessages[store.createPhase]}
                         </p>
                     )}
 

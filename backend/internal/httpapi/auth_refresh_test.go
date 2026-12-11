@@ -67,7 +67,7 @@ func checkAuthEmptyResponse(t *testing.T, w *httptest.ResponseRecorder, status i
 }
 
 func TestRefreshHTTPAfterAccessExpiration(t *testing.T) {
-	app, _ := newTestApp(t)
+	app, mock := newTestApp(t)
 	now := time.Now().Add(-2 * time.Hour)
 	app.Sessions = auth.NewSessions(func() time.Time { return now })
 	old, err := app.Sessions.CreatePair("7")
@@ -96,14 +96,16 @@ func TestRefreshHTTPAfterAccessExpiration(t *testing.T) {
 	if len(w.Header().Values("Set-Cookie")) != 0 {
 		t.Fatal("a rejected old refresh must not overwrite the successful response cookies")
 	}
+	expectCurrentUserEmail(mock, "7", testEmail)
 	w = authHTTPRequest(app, http.MethodGet, "/api/v1/me", "", access)
 	if w.Code != 200 {
 		t.Fatal("new access cookie must authenticate")
 	}
 	var user struct {
 		UserID string `json:"user_id"`
+		Email  string `json:"email"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &user); err != nil || user.UserID != "7" {
+	if err := json.Unmarshal(w.Body.Bytes(), &user); err != nil || user.UserID != "7" || user.Email != testEmail {
 		t.Fatal("refresh changed the session owner")
 	}
 }
@@ -290,6 +292,7 @@ func TestAuthWithBrowserCookieJar(t *testing.T) {
 	if cookies := jar.Cookies(meURL); len(cookies) != 1 || cookies[0].Value == oldAccess {
 		t.Fatal("browser jar did not save rotated cookies")
 	}
+	expectCurrentUserEmail(mock, "1", testEmail)
 	do(http.MethodGet, "/api/v1/me", "", 200)
 	do(http.MethodPost, "/api/v1/auth/logout", "", 204)
 	if len(jar.Cookies(refreshURL)) != 0 {

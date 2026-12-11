@@ -16,7 +16,7 @@ import RegisterPanel from './components/RegisterPanel';
 import CreateAnalysisPanel from './components/CreateAnalysisPanel';
 import HistoryPanel from './components/HistoryPanel';
 import AnalysisDetailPanel from './components/AnalysisDetailPanel';
-import { createMockApi } from './api/mockApi';
+import { createHttpApi } from './api/httpApi';
 import { CandidateStore } from './state/candidateStore';
 
 import './App.css';
@@ -26,11 +26,21 @@ type Appearance = 'light' | 'dark';
 const themeStorageKey = 'cv-match-appearance';
 
 const App = observer(function App() {
-    const [store] = useState(() => new CandidateStore(createMockApi()));
+    const [store] = useState(() => new CandidateStore(createHttpApi()));
     const [appearance, setAppearance] = useState<Appearance>(initialAppearance);
 
     useEffect(() => {
         void store.checkSession();
+
+        function verifyOnReturn() {
+            if (document.visibilityState === 'visible' && store.user !== null) {
+                void store.checkSession();
+            }
+        }
+
+        document.addEventListener('visibilitychange', verifyOnReturn);
+
+        return () => document.removeEventListener('visibilitychange', verifyOnReturn);
     }, [store]);
 
     useEffect(() => {

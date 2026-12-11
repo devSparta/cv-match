@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -140,8 +141,21 @@ func (app *App) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var email string
+	err := app.DB.QueryRowContext(r.Context(), "SELECT email FROM users WHERE user_id = $1", userID).Scan(&email)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, r, http.StatusUnauthorized, "unauthorized", "Требуется вход", "")
+		return
+	}
+	if err != nil {
+		log.Printf("get current user request_id=%s: %v", requestIDFromContext(r.Context()), err)
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "Не удалось получить данные аккаунта", "")
+		return
+	}
+
 	writeJSON(w, http.StatusOK, map[string]string{
 		"user_id": userID,
+		"email":   email,
 	})
 }
 

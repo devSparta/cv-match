@@ -641,4 +641,33 @@ await timedStore.loadHistory();
 equal(timedStore.screen, 'login', 'Настоящее истечение mock API открывает вход');
 assert(timedStore.authError.includes('истёк'), 'Причина истечения mock API сохраняется');
 
+for (const sameAccount of [true, false]) {
+    const resumeStore = new CandidateStore({
+        ...api,
+        me: async () => {
+            throw new ApiError('session_expired', '', 401);
+        },
+        login: async ({ email }) => ({
+            user_id: email === 'learner-a@example.invalid' ? '1' : '2',
+            email,
+        }),
+    });
+
+    await resumeStore.login('learner-a@example.invalid', 'synthetic-password');
+    resumeStore.setScreen('create');
+    resumeStore.setResumeFile(payload.resumeFile);
+    resumeStore.setVacancyText(payload.vacancyText);
+    await resumeStore.checkSession();
+
+    equal(resumeStore.screen, 'login', 'При истечении сеанса открывается вход');
+    equal(resumeStore.resumeFile, null, 'Файл не виден до успешного входа');
+
+    const email = sameAccount ? 'learner-a@example.invalid' : 'learner-b@example.invalid';
+    await resumeStore.login(email, 'synthetic-password');
+
+    equal(resumeStore.screen, sameAccount ? 'create' : 'list', 'Возврат к форме доступен владельцу');
+    equal(resumeStore.resumeFile, sameAccount ? payload.resumeFile : null, 'Файл остаётся только у владельца');
+    equal(resumeStore.vacancyText, sameAccount ? payload.vacancyText : '', 'Текст остаётся только у владельца');
+}
+
 console.log('candidate_store_tests=PASS');

@@ -18,13 +18,20 @@ export type AnalysisRecord = {
     created_at: string;
     score_source: string;
     result: {
-        score: number;
+        score: number | null;
     };
 };
 
 export type CreateAnalysisInput = {
     resumeFile: File;
     vacancyText: string;
+};
+
+export type CreatePhase = 'uploading' | 'parsing' | 'starting' | 'queued' | 'analyzing';
+
+export type CreateAnalysisOptions = {
+    signal?: AbortSignal;
+    onPhase?: (phase: CreatePhase) => void;
 };
 
 export type AnalysisList = {
@@ -36,7 +43,7 @@ export type CandidateApi = {
     login(input: AuthCredentials): Promise<CandidateUser>;
     me(): Promise<CandidateUser>;
     logout(): Promise<void>;
-    createAnalysis(input: CreateAnalysisInput): Promise<AnalysisRecord>;
+    createAnalysis(input: CreateAnalysisInput, options?: CreateAnalysisOptions): Promise<AnalysisRecord>;
     listAnalyses(): Promise<AnalysisList>;
     getAnalysis(analysisId: string): Promise<AnalysisRecord>;
 };

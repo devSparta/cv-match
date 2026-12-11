@@ -9,7 +9,9 @@ import {
 
 import { Button, SimpleCell, Spinner } from '@vkontakte/vkui';
 
+import { presentScore } from '../analysis/scorePresentation';
 import type { CandidateStore } from '../state/candidateStore';
+import { resultText } from '../texts/analysisResult';
 import ErrorMessage from './ErrorMessage';
 
 import './HistoryPanel.css';
@@ -157,29 +159,40 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
 
                 {store.historyState === 'success' && store.items.length > 0 && (
                     <ul className="history-list">
-                        {store.items.map((item) => (
-                            <li key={item.analysis_id}>
-                                <SimpleCell
-                                    Component="button"
-                                    type="button"
-                                    className="history-row"
-                                    multiline
-                                    expandable="always"
-                                    disabled={isLoggingOut}
-                                    subtitle={formatDate(item.created_at)}
-                                    after={(
-                                        <span className="history-score">
-                                            {item.result.score}
-                                            <span>/ 100</span>
-                                        </span>
-                                    )}
-                                    aria-label={`Открыть анализ ${item.analysis_id}. Оценка ${item.result.score} из 100`}
-                                    onClick={() => void store.selectAnalysis(item.analysis_id)}
-                                >
-                                    {vacancyPreview(item.vacancy_text)}
-                                </SimpleCell>
-                            </li>
-                        ))}
+                        {store.items.map((item) => {
+                            const score = presentScore(item.result.score);
+                            const scoreLabel = score.kind === 'measured'
+                                ? resultText.scaleValue(score.score)
+                                : resultText.unavailable.title;
+
+                            return (
+                                <li key={item.analysis_id}>
+                                    <SimpleCell
+                                        Component="button"
+                                        type="button"
+                                        className="history-row"
+                                        multiline
+                                        expandable="always"
+                                        disabled={isLoggingOut}
+                                        subtitle={formatDate(item.created_at)}
+                                        after={score.kind === 'measured' ? (
+                                            <span className="history-score">
+                                                {score.score}
+                                                <span>/ 100</span>
+                                            </span>
+                                        ) : (
+                                            <span className="history-score">
+                                                <span>{scoreLabel}</span>
+                                            </span>
+                                        )}
+                                        aria-label={`Открыть анализ ${item.analysis_id}. ${scoreLabel}`}
+                                        onClick={() => void store.selectAnalysis(item.analysis_id)}
+                                    >
+                                        {vacancyPreview(item.vacancy_text) || resultText.vacancyUnavailable}
+                                    </SimpleCell>
+                                </li>
+                            );
+                        })}
                     </ul>
                 )}
             </section>

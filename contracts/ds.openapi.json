@@ -1,7 +1,7 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "EDU ds / student workspace",
+    "title": "CV Match Score API",
     "version": "1.0.0"
   },
   "servers": [
@@ -9,8 +9,234 @@
       "url": "/"
     }
   ],
-  "paths": {},
+  "paths": {
+    "/score": {
+      "post": {
+        "operationId": "score",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "resume_text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 131072
+                  },
+                  "vacancy_text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20000
+                  }
+                },
+                "required": [
+                  "resume_text",
+                  "vacancy_text"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/OperationFailed"
+          }
+        }
+      }
+    }
+  },
   "components": {
-    "schemas": {}
+    "schemas": {
+      "Result": {
+        "x-score-interpretation": {
+          "measurement": "Доля учтённых требований вакансии, подтверждённых в резюме. Значение 100 допустимо, только если подтверждены все учтённые требования.",
+          "exclusions": "Оценка не измеряет качество кандидата, вероятность приглашения или его место среди других кандидатов.",
+          "range": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "source": "Пороги основаны на сравнении с половиной и со всем набором требований.",
+          "bands": [
+            {
+              "min": 0,
+              "max": 49,
+              "label": "В резюме подтверждено меньше половины требований"
+            },
+            {
+              "min": 50,
+              "max": 50,
+              "label": "В резюме подтверждено около половины требований"
+            },
+            {
+              "min": 51,
+              "max": 99,
+              "label": "В резюме подтверждено больше половины требований"
+            },
+            {
+              "min": 100,
+              "max": 100,
+              "label": "В резюме подтверждены все учтённые требования"
+            }
+          ],
+          "unavailable": "При низкой уверенности числовая оценка скрыта. Интерфейс показывает доступный разбор. Текущий контракт сервиса оценки содержит только число; сигнал уверенности и разбор нужно согласовать перед подключением модели."
+        },
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "score"
+        ]
+      }
+    },
+    "responses": {
+      "OperationFailed": {
+        "description": "Operation failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "error": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              },
+              "required": [
+                "error"
+              ]
+            }
+          }
+        }
+      }
+    }
   }
 }
