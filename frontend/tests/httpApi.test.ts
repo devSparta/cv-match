@@ -13,9 +13,9 @@ function useServer(handler: TestFetch) {
     globalThis.fetch = async (target, request = {}) => {
         equal(request.credentials, 'include', 'Cookie отправляются вместе с запросом');
 
-        const path = new URL(String(target), 'http://127.0.0.1:5173').pathname;
+        const url = new URL(String(target), 'http://127.0.0.1:5173');
 
-        return handler(path, request.method ?? 'GET', request);
+        return handler(url.pathname + url.search, request.method ?? 'GET', request);
     };
 }
 
@@ -158,8 +158,8 @@ try {
             score_source: 'requirements-v1',
         };
 
-        if (path === '/api/v1/analyses') {
-            return json({ items: [historyItem] });
+        if (path === '/api/v1/analyses?cursor=after%2F10%2B') {
+            return json({ items: [historyItem], next_cursor: null });
         }
 
         if (path === '/api/v1/analyses/43') {
@@ -170,12 +170,40 @@ try {
     });
 
     const partialApi = createHttpApi();
-    const history = await partialApi.listAnalyses();
     const partial = await partialApi.getAnalysis('43');
+    const history = await partialApi.listAnalyses('after/10+');
 
     equal(history.items[0].result.score, null, 'История сохраняет запись без оценки');
     equal(partial.result.score, null, 'Отсутствующее число не заменяется нулём');
     equal(partial.vacancy_text, 'Go developer', 'Текст доступен даже без оценки');
+
+    const vacanciesApi = createHttpApi().listVacancies!;
+    const vacanciesSignal = new AbortController().signal;
+    useServer((path) => {
+        equal(path, '/api/v1/analyses/42/vacancies', 'Подборка запрашивается отдельно от анализа');
+        return new Response(null, { status: 204 });
+    });
+    equal(await vacanciesApi('42', null, vacanciesSignal), null, 'Без источника раздел скрыт');
+
+    useServer((path) => {
+        equal(path, '/api/v1/analyses/42/vacancies?cursor=rank%2Bid', 'Курсор вакансий передаётся без потерь');
+        return json({ items: [], next_cursor: null });
+    });
+    const emptyVacancies = await vacanciesApi('42', 'rank+id', vacanciesSignal);
+    equal(emptyVacancies?.items.length, 0, 'Пустая подборка отличается от отключённого источника');
+
+    useServer(() => json({
+        items: [{ id: 'one', title: 'Go Developer', url: 'https://example.invalid/jobs/one', score: 0 }],
+        next_cursor: null,
+    }));
+    equal((await vacanciesApi('42', null, vacanciesSignal))?.items[0].score, 0, 'Нулевая оценка вакансии сохраняется');
+
+    useServer(() => json({
+        items: [{ id: 'one', title: 'Go Developer', url: 'https://example.invalid/jobs/one', score: 101 }],
+        next_cursor: null,
+    }));
+    equal((await failure(() => vacanciesApi('42', null, vacanciesSignal))).code, 'invalid_response',
+        'Вакансия с некорректной оценкой не отображается');
 
     useServer(() => { throw new TypeError('Fetch failed'); });
     const network = await failure(() => createHttpApi().me());

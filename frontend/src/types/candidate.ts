@@ -36,6 +36,19 @@ export type CreateAnalysisOptions = {
 
 export type AnalysisList = {
     items: AnalysisRecord[];
+    next_cursor?: string | null;
+};
+
+export type Vacancy = {
+    id: string;
+    title: string;
+    url: string;
+    score: number;
+};
+
+export type VacancyPage = {
+    items: Vacancy[];
+    next_cursor: string | null;
 };
 
 export type CandidateApi = {
@@ -44,6 +57,7 @@ export type CandidateApi = {
     me(): Promise<CandidateUser>;
     logout(): Promise<void>;
     createAnalysis(input: CreateAnalysisInput, options?: CreateAnalysisOptions): Promise<AnalysisRecord>;
-    listAnalyses(): Promise<AnalysisList>;
+    listAnalyses(cursor?: string): Promise<AnalysisList>;
     getAnalysis(analysisId: string): Promise<AnalysisRecord>;
+    listVacancies?(analysisId: string, cursor: string | null, signal: AbortSignal): Promise<VacancyPage | null>;
 };

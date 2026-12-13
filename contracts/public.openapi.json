@@ -600,7 +600,20 @@
       "get": {
         "operationId": "listAnalyses",
         "summary": "Получить историю анализов",
-        "description": "До 50 последних завершённых анализов текущего пользователя для резюме с действующим сроком хранения.",
+        "description": "До 10 завершённых анализов владельца с действующим сроком хранения резюме. Порядок: от новых к старым по created_at и analysis_id. Для следующей порции передайте next_cursor из ответа.",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Значение next_cursor предыдущей страницы. Без параметра возвращается первая страница.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "История, от новых записей к старым",
@@ -609,20 +622,29 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "items"
+                    "items",
+                    "next_cursor"
                   ],
                   "properties": {
                     "items": {
                       "type": "array",
-                      "maxItems": 50,
+                      "maxItems": 10,
                       "items": {
                         "$ref": "#/components/schemas/AnalysisHistoryItem"
                       }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "null означает конец списка."
                     }
                   }
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -819,6 +841,99 @@
         }
       }
     },
+    "/api/v1/analyses/{job_id}/vacancies": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "get": {
+        "operationId": "listAnalysisVacancies",
+        "summary": "Получить подходящие вакансии для своего анализа",
+        "description": "До 10 вакансий в порядке убывания соответствия. При равных оценках источник сохраняет стабильный порядок.",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Курсор из next_cursor предыдущей порции, передаётся без изменений. Для первой порции поле опускают.",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Порция вакансий. Пустой items означает, что подходящих вакансий нет.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VacancyPage"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Источник вакансий не подключён или у анализа нет готового результата. Тело отсутствует.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "410": {
+            "$ref": "#/components/responses/ResumeUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "description": "Источник вакансий недоступен или вернул некорректный ответ.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
         "operationId": "register",
@@ -987,6 +1102,57 @@
       }
     },
     "schemas": {
+      "Vacancy": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "url",
+          "score"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://"
+          },
+          "score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        }
+      },
+      "VacancyPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/Vacancy"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true,
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
       "AnalysisHistoryItem": {
         "type": "object",
         "required": [
@@ -1175,7 +1341,8 @@
               "refresh_invalid",
               "refresh_expired",
               "document_parser_unavailable",
-              "document_parser_busy"
+              "document_parser_busy",
+              "vacancies_unavailable"
             ]
           },
           "message": {
@@ -1373,7 +1540,8 @@
           "started_at",
           "finished_at",
           "result",
-          "score_source"
+          "score_source",
+          "vacancy_text"
         ],
         "additionalProperties": false,
         "properties": {
@@ -1408,6 +1576,11 @@
             "type": "string",
             "minLength": 1,
             "example": "stub-v1"
+          },
+          "vacancy_text": {
+            "type": "string",
+            "maxLength": 20000,
+            "description": "Исходный текст вакансии текущего анализа."
           }
         }
       },

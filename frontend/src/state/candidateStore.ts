@@ -1,6 +1,7 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 
 import { ApiError, apiErrorField, apiErrorMessage } from '../api/apiError';
+import { texts } from '../texts';
 import {
     hasFieldErrors,
     validateCreateInput,
@@ -20,6 +21,7 @@ import type {
     CreateAnalysisInput,
     CreatePhase,
     Screen,
+    VacancyPage,
 } from '../types/candidate';
 
 type InterruptedScreen = {
@@ -43,12 +45,15 @@ export class CandidateStore {
     sessionState: AsyncState = 'idle';
     authState: AsyncState = 'idle';
     historyState: AsyncState = 'idle';
+    historyMoreState: AsyncState = 'idle';
+    historyCursor: string | null = null;
     createState: AsyncState = 'idle';
     detailState: AsyncState = 'idle';
 
     sessionError = '';
     authError = '';
     historyError = '';
+    historyMoreError = '';
     createError = '';
     detailError = '';
     authNotice = '';
@@ -128,7 +133,7 @@ export class CandidateStore {
                 }
 
                 this.sessionState = 'error';
-                this.sessionError = apiErrorMessage(error, 'Не удалось связаться с сервисом. Повторите проверку.');
+                this.sessionError = apiErrorMessage(error, texts.error.session);
             });
 
             return false;
@@ -175,6 +180,24 @@ export class CandidateStore {
         this.screen = screen;
     }
 
+    get canReviseAnalysis(): boolean {
+        return !this.sessionBlocked && this.user !== null && this.authState !== 'loading' &&
+            this.screen === 'detail' && this.detailState === 'success' && this.createState !== 'loading' &&
+            Boolean(this.detail?.vacancy_text.trim());
+    }
+
+    beginResumeRevision() {
+        const detail = this.detail;
+
+        if (!this.canReviseAnalysis || detail === null) {
+            return;
+        }
+
+        this.setScreen('create');
+        this.setResumeFile(null);
+        this.setVacancyText(detail.vacancy_text);
+    }
+
     clearAuthFieldError(field: AuthField) {
         delete this.authFieldErrors[field];
 
@@ -219,7 +242,7 @@ export class CandidateStore {
 
             runInAction(() => {
                 this.authState = 'success';
-                this.authNotice = 'Аккаунт создан. Теперь войдите.';
+                this.authNotice = texts.auth.created;
                 this.screen = 'login';
             });
 
@@ -227,7 +250,7 @@ export class CandidateStore {
         } catch (error) {
             runInAction(() => {
                 this.authState = 'error';
-                this.setAuthError(error, 'Не удалось создать аккаунт. Попробуйте ещё раз.');
+                this.setAuthError(error, texts.error.signUp);
             });
 
             return false;
@@ -276,7 +299,7 @@ export class CandidateStore {
         } catch (error) {
             runInAction(() => {
                 this.authState = 'error';
-                this.setAuthError(error, 'Не удалось войти. Попробуйте ещё раз через минуту.');
+                this.setAuthError(error, texts.error.signIn);
             });
 
             return false;
@@ -322,7 +345,7 @@ export class CandidateStore {
                 }
 
                 this.authState = 'error';
-                this.authError = apiErrorMessage(error, 'Не удалось выйти. Попробуйте ещё раз.');
+                this.authError = apiErrorMessage(error, texts.error.signOut);
             });
 
             return false;
@@ -330,26 +353,60 @@ export class CandidateStore {
     }
 
     async loadHistory(): Promise<boolean> {
+        return this.fetchHistory(false);
+    }
+
+    async loadMoreHistory(): Promise<boolean> {
+        return this.fetchHistory(true);
+    }
+
+    private async fetchHistory(append: boolean): Promise<boolean> {
         if (this.sessionBlocked || this.user === null || this.authState === 'loading') {
+            return false;
+        }
+
+        const cursor = append ? this.historyCursor : null;
+        if (append && (cursor === null || this.historyState !== 'success' || this.historyMoreState === 'loading')) {
             return false;
         }
 
         const sessionVersion = this.sessionVersion;
         const request = ++this.historyRequest;
 
-        this.historyState = 'loading';
-        this.historyError = '';
+        this.historyMoreError = '';
+        if (append) {
+            this.historyMoreState = 'loading';
+        } else {
+            this.historyState = 'loading';
+            this.historyMoreState = 'idle';
+            this.historyError = '';
+        }
 
         try {
-            const history = await this.api.listAnalyses();
+            const history = await this.api.listAnalyses(cursor ?? undefined);
 
             if (sessionVersion !== this.sessionVersion || request !== this.historyRequest) {
                 return false;
             }
 
             runInAction(() => {
-                this.items = history.items;
-                this.historyState = 'success';
+                if (append) {
+                    const shown = new Set(this.items.map((item) => item.analysis_id));
+
+                    for (const item of history.items) {
+                        if (!shown.has(item.analysis_id)) {
+                            shown.add(item.analysis_id);
+                            this.items.push(item);
+                        }
+                    }
+
+                    this.historyMoreState = 'success';
+                } else {
+                    this.items = history.items;
+                    this.historyState = 'success';
+                }
+
+                this.historyCursor = history.next_cursor ?? null;
             });
 
             return true;
@@ -363,8 +420,13 @@ export class CandidateStore {
                     return;
                 }
 
-                this.historyState = 'error';
-                this.historyError = apiErrorMessage(error, 'Не удалось загрузить историю. Повторите запрос.');
+                if (append) {
+                    this.historyMoreState = 'error';
+                    this.historyMoreError = apiErrorMessage(error, texts.error.historyMore);
+                } else {
+                    this.historyState = 'error';
+                    this.historyError = apiErrorMessage(error, texts.error.history);
+                }
             });
 
             return false;
@@ -435,7 +497,7 @@ export class CandidateStore {
                 }
 
                 this.createState = 'error';
-                this.setCreateError(error, 'Не удалось выполнить анализ. Попробуйте ещё раз.');
+                this.setCreateError(error, texts.error.create);
             });
 
             return false;
@@ -486,10 +548,24 @@ export class CandidateStore {
                 }
 
                 this.detailState = 'error';
-                this.detailError = apiErrorMessage(error, 'Не удалось загрузить результат. Повторите запрос.');
+                this.detailError = apiErrorMessage(error, texts.error.detail);
             });
 
             return false;
+        }
+    }
+
+    async listVacancies(analysisId: string, cursor: string | null, signal: AbortSignal): Promise<VacancyPage | null> {
+        const session = this.sessionVersion;
+
+        try {
+            return await this.api.listVacancies?.(analysisId, cursor, signal) ?? null;
+        } catch (error) {
+            if (!signal.aborted && session === this.sessionVersion) {
+                runInAction(() => this.handleUnauthorized(error));
+            }
+
+            throw error;
         }
     }
 
@@ -515,7 +591,7 @@ export class CandidateStore {
         this.authState = 'idle';
         this.authNotice = '';
         this.authError = showMessage
-            ? apiErrorMessage(error, 'Не удалось подтвердить вход. Войдите снова.')
+            ? apiErrorMessage(error, texts.error.signInAgain)
             : '';
         this.screen = 'login';
 
@@ -564,10 +640,13 @@ export class CandidateStore {
         this.detail = null;
 
         this.historyState = 'idle';
+        this.historyMoreState = 'idle';
+        this.historyCursor = null;
         this.createState = 'idle';
         this.detailState = 'idle';
 
         this.historyError = '';
+        this.historyMoreError = '';
         this.createError = '';
         this.detailError = '';
         this.authFieldErrors = {};

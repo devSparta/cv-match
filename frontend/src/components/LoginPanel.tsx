@@ -10,6 +10,7 @@ import { useState, type FormEvent } from 'react';
 import { observer } from 'mobx-react-lite';
 
 import type { CandidateStore } from '../state/candidateStore';
+import { texts } from '../texts';
 import ErrorMessage from './ErrorMessage';
 import { validateEmail, validateLoginPassword } from '../validation/forms';
 
@@ -57,18 +58,18 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
             <section className="login-card" aria-labelledby="login-title">
                 <header className="login-card__header">
                     <h1 id="login-title" className="login-card__title">
-                        Вход в аккаунт
+                        {texts.auth.loginTitle}
                     </h1>
 
                     <p className="login-card__description">
-                        Войдите, чтобы загрузить резюме и сравнить его с вакансией.
+                        {texts.auth.loginDescription}
                     </p>
                 </header>
 
                 <form onSubmit={handleSubmit} noValidate aria-busy={isLoading}>
                     <Group mode="plain" separator="hide">
                         <FormItem
-                            top="Email"
+                            top={texts.auth.email}
                             htmlFor="login-email"
                             status={showEmailError ? 'error' : 'default'}
                             bottom={showEmailError ? emailError : undefined}
@@ -78,7 +79,7 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
                                 id="login-email"
                                 name="email"
                                 type="email"
-                                placeholder="Введите email"
+                                placeholder={texts.auth.enterEmail}
                                 autoComplete="username"
                                 value={email}
                                 disabled={isLoading}
@@ -93,7 +94,7 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
                         </FormItem>
 
                         <FormItem
-                            top="Пароль"
+                            top={texts.auth.password}
                             htmlFor="login-password"
                             status={showPasswordError ? 'error' : 'default'}
                             bottom={showPasswordError ? passwordError : undefined}
@@ -103,7 +104,7 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
                                 id="login-password"
                                 name="password"
                                 type="password"
-                                placeholder="Введите пароль"
+                                placeholder={texts.auth.enterPassword}
                                 autoComplete="current-password"
                                 value={password}
                                 disabled={isLoading}
@@ -129,7 +130,7 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
 
                         {isLoading && (
                             <Div role="status" aria-live="polite">
-                                Проверяем email и пароль…
+                                {texts.auth.checking}
                             </Div>
                         )}
 
@@ -140,15 +141,15 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
                                 stretched
                                 loading={isLoading}
                                 disabled={!canSubmit || isLoading}
-                                aria-label={isLoading ? 'Входим…' : 'Войти'}
+                                aria-label={isLoading ? texts.auth.signingIn : texts.action.signIn}
                             >
-                                {isLoading ? 'Входим…' : 'Войти'}
+                                {isLoading ? texts.auth.signingIn : texts.action.signIn}
                             </Button>
                         </Div>
 
                         <Div className="auth-switch">
                             <span>
-                                Нет аккаунта?
+                                {texts.auth.noAccount}
                             </span>
 
                             <Button
@@ -158,7 +159,7 @@ const LoginPanel = observer(function LoginPanel({ store }: LoginPanelProps) {
                                 disabled={isLoading}
                                 onClick={() => store.setScreen('register')}
                             >
-                                Зарегистрироваться
+                                {texts.action.signUp}
                             </Button>
                         </Div>
                     </Group>

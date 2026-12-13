@@ -1,5 +1,6 @@
 import { Button, Spinner } from '@vkontakte/vkui';
 
+import { texts } from '../texts';
 import type { AsyncState } from '../types/candidate';
 
 type SessionPanelProps = {
@@ -14,21 +15,21 @@ export default function SessionPanel({ state, error, onRetry }: SessionPanelProp
     return (
         <main className="session-page" aria-busy={!failed}>
             <section className="session-card" aria-labelledby="session-title">
-                <h1 id="session-title">Проверка входа</h1>
+                <h1 id="session-title">{texts.session.title}</h1>
 
                 {failed ? (
                     <>
                         <p role="alert">{error}</p>
 
                         <Button type="button" size="l" stretched onClick={onRetry}>
-                            Повторить проверку
+                            {texts.session.retry}
                         </Button>
                     </>
                 ) : (
                     <div role="status" aria-live="polite">
                         <Spinner size="large" aria-hidden="true" />
 
-                        <p>Проверяем вход…</p>
+                        <p>{texts.session.loading}</p>
                     </div>
                 )}
             </section>

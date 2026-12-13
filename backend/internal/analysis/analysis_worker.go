@@ -153,10 +153,16 @@ func (app *Service) processAnalysisJob(ctx context.Context, job AnalysisJob) err
 	}
 
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
 			return interrupted(err)
+		case errors.Is(err, errInvalidScoreResponse):
+			return fail("invalid_analysis_result", "Сервис анализа вернул некорректный результат", "")
+		case errors.Is(err, errScoreUnavailable):
+			return fail("analysis_unavailable", "Сервис анализа временно недоступен", "")
+		default:
+			return fail("analysis_failed", "Не удалось выполнить анализ резюме", "")
 		}
-		return fail("analysis_failed", "Не удалось выполнить анализ резюме", "")
 	}
 
 	if result.Score < 0 || result.Score > 100 {

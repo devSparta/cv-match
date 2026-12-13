@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"edu.local/backend/internal/analysis"
+
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -148,40 +150,40 @@ func (app *App) startAnalysis(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (app *App) getAnalysisStatus(w http.ResponseWriter, r *http.Request) {
+func (app *App) readOwnedAnalysis(w http.ResponseWriter, r *http.Request) (analysis.AnalysisJob, bool) {
 	userID := userIDFromContext(r.Context())
 	if userID == "" {
 		writeError(w, r, http.StatusUnauthorized, "unauthorized", "Требуется вход", "")
-		return
+		return analysis.AnalysisJob{}, false
 	}
 
 	jobIDStr := r.PathValue("job_id")
 	jobID, err := strconv.ParseInt(jobIDStr, 10, 64)
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "bad_request", "Ошибка преобразования. Некорректный job_id", "job_id")
-		return
+		return analysis.AnalysisJob{}, false
 	}
 
 	if jobID <= 0 {
 		writeError(w, r, http.StatusBadRequest, "bad_request", "Некорректный номер задачи", "job_id")
-		return
+		return analysis.AnalysisJob{}, false
 	}
 
 	jobAnalysis, err := app.Analysis.Get(r.Context(), jobID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, r, http.StatusNotFound, "not_found", "Задача не найдена", "")
-			return
+			return analysis.AnalysisJob{}, false
 		}
 
-		log.Printf("get analysis status request_id=%s job_id=%d: %v", requestIDFromContext(r.Context()), jobID, err)
+		log.Printf("read analysis request_id=%s job_id=%d: %v", requestIDFromContext(r.Context()), jobID, err)
 		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка базы данных", "")
-		return
+		return analysis.AnalysisJob{}, false
 	}
 
 	if jobAnalysis.UserID != userID {
 		writeError(w, r, http.StatusForbidden, "forbidden", "Нет доступа к чужой задаче", "")
-		return
+		return analysis.AnalysisJob{}, false
 	}
 
 	query := `SELECT user_id, expires_at FROM resumes
@@ -194,20 +196,29 @@ func (app *App) getAnalysisStatus(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, r, http.StatusGone, "resume_unavailable", "Резюме больше недоступно", "")
-			return
+			return analysis.AnalysisJob{}, false
 		}
 
-		log.Printf("get analysis status request_id=%s job_id=%d read resume: %v", requestIDFromContext(r.Context()), jobID, err)
+		log.Printf("read analysis request_id=%s job_id=%d read resume: %v", requestIDFromContext(r.Context()), jobID, err)
 		writeError(w, r, http.StatusInternalServerError, "internal_error", "Ошибка базы данных", "")
-		return
+		return analysis.AnalysisJob{}, false
 	}
 
 	if queryUserID != userID {
 		writeError(w, r, http.StatusForbidden, "forbidden", "Нет доступа к чужому резюме", "")
-		return
+		return analysis.AnalysisJob{}, false
 	}
 	if !expiresAt.After(time.Now()) {
 		writeError(w, r, http.StatusGone, "resume_expired", "Срок хранения резюме истёк. Загрузите файл заново", "")
+		return analysis.AnalysisJob{}, false
+	}
+
+	return jobAnalysis, true
+}
+
+func (app *App) getAnalysisStatus(w http.ResponseWriter, r *http.Request) {
+	jobAnalysis, ok := app.readOwnedAnalysis(w, r)
+	if !ok {
 		return
 	}
 
@@ -219,6 +230,7 @@ func (app *App) getAnalysisStatus(w http.ResponseWriter, r *http.Request) {
 		FinishedAt  *time.Time      `json:"finished_at"`
 		Result      json.RawMessage `json:"result,omitempty"`
 		ScoreSource string          `json:"score_source,omitempty"`
+		VacancyText string          `json:"vacancy_text,omitempty"`
 		Error       *APIError       `json:"error,omitempty"`
 	}
 
@@ -245,6 +257,7 @@ func (app *App) getAnalysisStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.Result = jobAnalysis.Result
 		resp.ScoreSource = jobAnalysis.ScoreSource.String
+		resp.VacancyText = jobAnalysis.VacancyText
 
 	case "failed":
 		if !jobAnalysis.ErrorCode.Valid || strings.TrimSpace(jobAnalysis.ErrorCode.String) == "" ||

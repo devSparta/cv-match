@@ -14,20 +14,12 @@ import {
 import type { CandidateStore } from '../state/candidateStore';
 import ErrorMessage from './ErrorMessage';
 import { formatFileSize, validateResumeFile, validateVacancyText } from '../validation/forms';
-import type { CreatePhase } from '../types/candidate';
+import { texts } from '../texts';
 
 import './CreateAnalysisPanel.css';
 
 type CreateAnalysisPanelProps = {
     store: CandidateStore;
-};
-
-const phaseMessages: Record<CreatePhase, string> = {
-    uploading: 'Загружаем резюме…',
-    parsing: 'Резюме загружено. Извлекаем текст…',
-    starting: 'Запускаем анализ…',
-    queued: 'Анализ в очереди. Ждём начала…',
-    analyzing: 'Сравниваем резюме с вакансией…',
 };
 
 const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: CreateAnalysisPanelProps) {
@@ -52,12 +44,12 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
     const isLoading = store.createState === 'loading';
     const canSubmit = fileValidationError === '' && vacancyValidationError === '';
 
-    let submitLabel = 'Создать анализ';
+    let submitLabel = texts.create.submit;
 
     if (isLoading) {
-        submitLabel = 'Выполняем анализ…';
+        submitLabel = texts.create.busy;
     } else if (store.createState === 'error') {
-        submitLabel = 'Повторить анализ';
+        submitLabel = texts.create.retry;
     }
 
     function selectFile(file: File) {
@@ -98,7 +90,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
         const files = event.dataTransfer.files;
 
         if (files.length !== 1) {
-            setSelectionError('Перетащите один файл резюме');
+            setSelectionError(texts.validation.oneFile);
             setFileTouched(true);
 
             return;
@@ -149,10 +141,10 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
         >
             <header className="workspace-page__heading">
                 <div>
-                    <h1 id="create-analysis-title">Новый анализ</h1>
+                    <h1 id="create-analysis-title">{texts.action.newAnalysis}</h1>
 
                     <p className="workspace-page__description">
-                        Добавьте резюме и вакансию - сравним опыт и требования.
+                        {texts.create.description}
                     </p>
                 </div>
             </header>
@@ -162,14 +154,14 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                     <header className="analysis-section__header">
                         <span className="analysis-step" aria-hidden="true">01</span>
 
-                        <h2 id="resume-section-title">Резюме</h2>
+                        <h2 id="resume-section-title">{texts.create.resumeTitle}</h2>
                     </header>
 
                     <FormItem
-                        top="Файл резюме"
+                        top={texts.create.resumeFile}
                         htmlFor="analysis-resume"
                         status={showFileError ? 'error' : 'default'}
-                        bottom={showFileError ? fileError : 'TXT, PDF или DOCX. Размер до 2 МБ.'}
+                        bottom={showFileError ? fileError : texts.create.fileFormats}
                         bottomId="analysis-resume-description"
                     >
                         <div className="analysis-drop-area">
@@ -187,12 +179,12 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
 
                                         <p className="analysis-drop-zone__title">
                                             {active && !isLoading
-                                                ? 'Отпустите файл здесь'
-                                                : 'Перетащите резюме сюда'}
+                                                ? texts.create.release
+                                                : texts.create.drop}
                                         </p>
 
                                         <p className="analysis-drop-zone__hint">
-                                            Или выберите файл кнопкой ниже
+                                            {texts.create.dropHint}
                                         </p>
                                     </div>
                                 )}
@@ -212,7 +204,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                             aria-describedby="analysis-resume-description"
                             onChange={handleFileChange}
                         >
-                            {resumeFile === null ? 'Выбрать файл' : 'Выбрать другой файл'}
+                            {resumeFile === null ? texts.create.pick : texts.create.replace}
                         </FileButton>
                     </FormItem>
 
@@ -220,11 +212,11 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                         <Div role="status" aria-live="polite">
                             <div className="analysis-selected-file">
                                 <p className="analysis-file-name">
-                                    Файл выбран: {resumeFile.name}
+                                    {texts.create.selected(resumeFile.name)}
                                 </p>
 
                                 <p className="analysis-file-size">
-                                    Размер: {formatFileSize(resumeFile.size)}
+                                    {texts.create.fileSize(formatFileSize(resumeFile.size))}
                                 </p>
 
                                 <Button
@@ -234,7 +226,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                                     disabled={isLoading}
                                     onClick={removeFile}
                                 >
-                                    Убрать файл
+                                    {texts.create.remove}
                                 </Button>
                             </div>
                         </Div>
@@ -245,17 +237,17 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                     <header className="analysis-section__header">
                         <span className="analysis-step" aria-hidden="true">02</span>
 
-                        <h2 id="vacancy-section-title">Вакансия</h2>
+                        <h2 id="vacancy-section-title">{texts.create.vacancy}</h2>
                     </header>
 
                     <FormItem
-                        top="Текст вакансии"
+                        top={texts.create.vacancyText}
                         className="analysis-vacancy-item"
                         htmlFor="analysis-vacancy"
                         status={showVacancyError ? 'error' : 'default'}
                         bottom={showVacancyError
                             ? vacancyError
-                            : `От 1 до 20 000 символов. Сейчас: ${vacancyLength}.`}
+                            : texts.create.vacancyLength(vacancyLength)}
                         bottomId="analysis-vacancy-description"
                     >
                         <Textarea
@@ -265,7 +257,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                             rows={12}
                             grow={false}
                             style={{ maxHeight: 'none' }}
-                            placeholder="Вставьте описание вакансии: обязанности, требования и желаемый опыт"
+                            placeholder={texts.create.vacancyPlaceholder}
                             value={vacancyText}
                             disabled={isLoading}
                             aria-invalid={showVacancyError}
@@ -283,7 +275,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
 
                     {isLoading && (
                         <p className="analysis-progress" role="status" aria-live="polite">
-                            {phaseMessages[store.createPhase]}
+                            {texts.create.phases[store.createPhase]}
                         </p>
                     )}
 
@@ -295,7 +287,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                             disabled={isLoading}
                             onClick={() => store.setScreen('list')}
                         >
-                            Назад
+                            {texts.action.back}
                         </Button>
 
                         <Button
@@ -303,7 +295,7 @@ const CreateAnalysisPanel = observer(function CreateAnalysisPanel({ store }: Cre
                             size="l"
                             loading={isLoading}
                             disabled={!canSubmit || isLoading}
-                            aria-label={isLoading ? 'Выполняем анализ…' : undefined}
+                            aria-label={isLoading ? texts.create.busy : undefined}
                         >
                             {submitLabel}
                         </Button>

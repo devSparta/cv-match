@@ -1,3 +1,4 @@
+import { texts } from '../texts';
 import type { AuthCredentials, CreateAnalysisInput } from '../types/candidate';
 
 export type AuthField = 'email' | 'password';
@@ -16,31 +17,31 @@ export function validateEmail(value: string): string {
     const email = value.trim();
 
     if (email === '') {
-        return 'Введите email';
+        return texts.auth.enterEmail;
     }
 
     if (!/^[^\s@]+@[^\s@]+$/.test(email)) {
-        return 'Проверьте email, например name@example.com';
+        return texts.validation.emailExample;
     }
 
     return '';
 }
 
 export function validateLoginPassword(value: string): string {
-    return value === '' ? 'Введите пароль' : '';
+    return value === '' ? texts.auth.enterPassword : '';
 }
 
 export function validatePassword(value: string): string {
     if (value === '') {
-        return 'Придумайте пароль';
+        return texts.auth.makePassword;
     }
 
     if (Array.from(value).length < 8) {
-        return 'Пароль должен содержать не менее 8 символов';
+        return texts.validation.passwordShort;
     }
 
     if (new TextEncoder().encode(value).length > 72) {
-        return 'Пароль слишком длинный. Сократите его';
+        return texts.validation.passwordLong;
     }
 
     return '';
@@ -48,29 +49,29 @@ export function validatePassword(value: string): string {
 
 export function validatePasswordRepeat(password: string, value: string): string {
     if (value === '') {
-        return 'Повторите пароль';
+        return texts.auth.passwordRepeat;
     }
 
-    return value === password ? '' : 'Пароли не совпадают';
+    return value === password ? '' : texts.validation.passwordMismatch;
 }
 
 export function validateResumeFile(file: File | null | undefined): string {
     if (!file) {
-        return 'Выберите файл резюме';
+        return texts.validation.requiredFile;
     }
 
     if (file.size === 0) {
-        return 'Файл пустой. Выберите резюме с текстом';
+        return texts.validation.emptyFile;
     }
 
     if (file.size > maxFileSize) {
-        return 'Файл слишком большой. Выберите резюме размером до 2 МБ';
+        return texts.validation.largeFile;
     }
 
     const extension = file.name.split('.').pop()?.toLowerCase();
 
     if (!file.name.includes('.') || !extension || !resumeExtensions.has(extension)) {
-        return 'Выберите резюме в формате TXT, PDF или DOCX';
+        return texts.validation.fileType;
     }
 
     return '';
@@ -80,11 +81,11 @@ export function validateVacancyText(value: string): string {
     const length = Array.from(value.trim()).length;
 
     if (length === 0) {
-        return 'Вставьте текст вакансии';
+        return texts.validation.vacancyRequired;
     }
 
     if (length > maxVacancyLength) {
-        return 'Вакансия слишком длинная. Сократите текст до 20 000 символов';
+        return texts.validation.vacancyLong;
     }
 
     return '';
@@ -117,12 +118,12 @@ export function hasFieldErrors(errors: AuthFieldErrors | CreateFieldErrors): boo
 
 export function formatFileSize(size: number): string {
     if (size < 1024) {
-        return `${size} Б`;
+        return texts.validation.bytes(size);
     }
 
     if (size < 1024 * 1024) {
-        return `${fileSizeFormatter.format(size / 1024)} КБ`;
+        return texts.validation.kilobytes(fileSizeFormatter.format(size / 1024));
     }
 
-    return `${fileSizeFormatter.format(size / (1024 * 1024))} МБ`;
+    return texts.validation.megabytes(fileSizeFormatter.format(size / (1024 * 1024)));
 }

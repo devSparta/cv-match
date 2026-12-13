@@ -74,6 +74,21 @@
     border-top: 1px solid var(--vkui--color_separator_primary);
 }
 
+.history-pagination {
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    gap: 12px;
+    border-top: 1px solid var(--vkui--color_separator_primary);
+    padding: 16px;
+    text-align: center;
+}
+
+.history-pagination p {
+    margin: 0;
+    color: var(--vkui--color_text_secondary);
+}
+
 .history-row {
     box-sizing: border-box;
     width: 100%;

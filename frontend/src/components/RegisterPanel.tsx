@@ -10,6 +10,7 @@ import {
 } from '@vkontakte/vkui';
 
 import type { CandidateStore } from '../state/candidateStore';
+import { texts } from '../texts';
 import ErrorMessage from './ErrorMessage';
 import { validateEmail, validatePassword, validatePasswordRepeat } from '../validation/forms';
 
@@ -64,18 +65,18 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
             <section className="login-card" aria-labelledby="register-title">
                 <header className="login-card__header">
                     <h1 id="register-title" className="login-card__title">
-                        Регистрация
+                        {texts.auth.registerTitle}
                     </h1>
 
                     <p className="login-card__description">
-                        Создайте аккаунт, чтобы сохранять резюме и запускать анализ.
+                        {texts.auth.registerDescription}
                     </p>
                 </header>
 
                 <form onSubmit={handleSubmit} noValidate aria-busy={isLoading}>
                     <Group mode="plain" separator="hide">
                         <FormItem
-                            top="Email"
+                            top={texts.auth.email}
                             htmlFor="register-email"
                             status={showEmailError ? 'error' : 'default'}
                             bottom={showEmailError ? emailError : undefined}
@@ -85,7 +86,7 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
                                 id="register-email"
                                 name="email"
                                 type="email"
-                                placeholder="Введите email"
+                                placeholder={texts.auth.enterEmail}
                                 autoComplete="username"
                                 value={email}
                                 disabled={isLoading}
@@ -100,17 +101,17 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
                         </FormItem>
 
                         <FormItem
-                            top="Пароль"
+                            top={texts.auth.password}
                             htmlFor="register-password"
                             status={showPasswordError ? 'error' : 'default'}
-                            bottom={showPasswordError ? passwordError : 'Не менее 8 символов'}
+                            bottom={showPasswordError ? passwordError : texts.auth.passwordHelp}
                             bottomId="register-password-description"
                         >
                             <Input
                                 id="register-password"
                                 name="password"
                                 type="password"
-                                placeholder="Придумайте пароль"
+                                placeholder={texts.auth.makePassword}
                                 autoComplete="new-password"
                                 value={password}
                                 disabled={isLoading}
@@ -125,7 +126,7 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
                         </FormItem>
 
                         <FormItem
-                            top="Повторите пароль"
+                            top={texts.auth.passwordRepeat}
                             htmlFor="register-password-repeat"
                             status={showPasswordRepeatError ? 'error' : 'default'}
                             bottom={showPasswordRepeatError ? passwordRepeatError : undefined}
@@ -135,7 +136,7 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
                                 id="register-password-repeat"
                                 name="password_repeat"
                                 type="password"
-                                placeholder="Введите пароль ещё раз"
+                                placeholder={texts.auth.enterPasswordAgain}
                                 autoComplete="new-password"
                                 value={passwordRepeat}
                                 disabled={isLoading}
@@ -150,7 +151,7 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
 
                         {isLoading && (
                             <Div role="status" aria-live="polite">
-                                Создаём аккаунт…
+                                {texts.auth.signingUp}
                             </Div>
                         )}
 
@@ -161,15 +162,15 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
                                 stretched
                                 loading={isLoading}
                                 disabled={!canSubmit || isLoading}
-                                aria-label={isLoading ? 'Создаём аккаунт…' : 'Зарегистрироваться'}
+                                aria-label={isLoading ? texts.auth.signingUp : texts.action.signUp}
                             >
-                                {isLoading ? 'Создаём аккаунт…' : 'Зарегистрироваться'}
+                                {isLoading ? texts.auth.signingUp : texts.action.signUp}
                             </Button>
                         </Div>
 
                         <Div className="auth-switch">
                             <span>
-                                Уже есть аккаунт?
+                                {texts.auth.hasAccount}
                             </span>
 
                             <Button
@@ -179,7 +180,7 @@ const RegisterPanel = observer(function RegisterPanel({ store }: RegisterPanelPr
                                 disabled={isLoading}
                                 onClick={() => store.setScreen('login')}
                             >
-                                Войти
+                                {texts.action.signIn}
                             </Button>
                         </Div>
                     </Group>

@@ -17,8 +17,9 @@ for (const [score, band] of expected) {
 }
 
 for (const value of [undefined, null, '', '67', -1, 101, 67.5, Number.NaN]) {
-    equal(parseScore(value), null, 'Отсутствующее или недопустимое число не превращается в 0');
-    equal(presentScore(value).kind, 'unavailable', 'Недопустимая оценка скрывается');
+    const score = parseScore(value);
+    equal(score, null, 'Отсутствующее или недопустимое число не превращается в 0');
+    equal(presentScore(score).kind, 'unavailable', 'Недопустимая оценка скрывается');
 }
 
 console.log('score_presentation_tests=PASS');

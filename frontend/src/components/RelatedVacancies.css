@@ -1,0 +1,38 @@
+.related-vacancies {
+    display: grid;
+    gap: 12px;
+    justify-items: start;
+}
+
+.related-vacancies h2,
+.related-vacancies p {
+    margin: 0;
+}
+
+.related-vacancies__list {
+    display: grid;
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+
+.related-vacancies__list > li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--vkui--color_separator_primary);
+}
+
+.related-vacancies__list a {
+    color: var(--vkui--color_text_link);
+    overflow-wrap: anywhere;
+}
+
+.related-vacancies__loading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}

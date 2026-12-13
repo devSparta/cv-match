@@ -14,5 +14,7 @@ type App struct {
 	LoginLimiter *auth.LoginLimiter
 	UploadDir    string
 	Analysis     *analysis.Service
+	Vacancies    VacancyProvider
 	Extractor    *document.Extractor
+	CORSOrigins  string
 }

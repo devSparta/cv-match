@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,8 +20,15 @@ func Open() (*sql.DB, error) {
 		return nil, fmt.Errorf("database configuration invalid")
 	}
 
-	config.Host = "db"
-	config.Port = 5432
+	n, err := strconv.ParseUint(os.Getenv("POSTGRES_INTERNAL_PORT"), 10, 16)
+	if err != nil || n <= 0 {
+		return nil, fmt.Errorf("env variable error: POSTGRES_INTERNAL_PORT")
+	}
+
+	port := uint16(n)
+
+	config.Host = os.Getenv("POSTGRES_HOST")
+	config.Port = port
 	config.User = os.Getenv("POSTGRES_USER")
 	config.Password = os.Getenv("POSTGRES_PASSWORD")
 	config.Database = os.Getenv("POSTGRES_DB")

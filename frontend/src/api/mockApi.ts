@@ -223,13 +223,24 @@ export function createMockApi(
             return copyAnalysis(analysis);
         },
 
-        async listAnalyses() {
+        async listAnalyses(cursor) {
             const user = await authorizedRequest('listAnalyses');
+            const records = analyses.filter((item) => item.userId === user.user_id);
+            const start = cursor === undefined
+                ? 0
+                : records.findIndex((item) => item.record.analysis_id === cursor) + 1;
+
+            if (cursor !== undefined && start === 0) {
+                throw new ApiError('bad_request', 'Invalid analysis history cursor', 400, 'cursor');
+            }
+
+            const page = records.slice(start, start + 10);
 
             return {
-                items: analyses
-                    .filter((item) => item.userId === user.user_id)
-                    .map((item) => copyAnalysis(item.record)),
+                items: page.map((item) => copyAnalysis(item.record)),
+                next_cursor: start + page.length < records.length
+                    ? page[page.length - 1].record.analysis_id
+                    : null,
             };
         },
 

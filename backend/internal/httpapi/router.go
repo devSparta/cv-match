@@ -42,6 +42,7 @@ func (app *App) Routes() http.Handler {
 	handleProtected("POST /api/v1/analyses", app.startAnalysis)
 	handleProtected("GET /api/v1/analyses", app.listAnalyses)
 	handleProtected("GET /api/v1/analyses/{job_id}", app.getAnalysisStatus)
+	handleProtected("GET /api/v1/analyses/{job_id}/vacancies", app.listAnalysisVacancies)
 
-	return withRequestID(withRoutingErrors(mux))
+	return withRequestID(app.withCORS(withRoutingErrors(mux)))
 }

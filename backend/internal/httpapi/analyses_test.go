@@ -416,8 +416,10 @@ func TestGetAnalysisStatusStates(t *testing.T) {
 			}
 			_, hasResult := body["result"]
 			_, hasSource := body["score_source"]
+			_, hasVacancy := body["vacancy_text"]
 			_, hasError := body["error"]
-			if hasResult != (state == "done") || hasSource != (state == "done") || hasError != (state == "failed") {
+			if hasResult != (state == "done") || hasSource != (state == "done") ||
+				hasVacancy != (state == "done") || hasError != (state == "failed") {
 				t.Fatal("unexpected state-dependent fields:", w.Body.String())
 			}
 			if state == "done" {
@@ -425,7 +427,8 @@ func TestGetAnalysisStatusStates(t *testing.T) {
 					Score int `json:"score"`
 				}
 				if err := json.Unmarshal(body["result"], &result); err != nil || result.Score != 75 ||
-					string(body["score_source"]) != `"test-v1"` {
+					string(body["score_source"]) != `"test-v1"` ||
+					string(body["vacancy_text"]) != `"private vacancy"` {
 					t.Fatal("result must be an embedded JSON object:", w.Body.String())
 				}
 			}
@@ -440,7 +443,7 @@ func TestGetAnalysisStatusStates(t *testing.T) {
 				}
 				checkAPIErrorField(t, w, "")
 			}
-			for _, key := range []string{"user_id", "resume_id", "vacancy_text", "vacancy_hash", "request_id", "error_code"} {
+			for _, key := range []string{"user_id", "resume_id", "vacancy_hash", "request_id", "error_code"} {
 				if _, exists := body[key]; exists {
 					t.Fatal("internal field leaked:", key)
 				}

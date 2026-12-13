@@ -12,9 +12,7 @@ export function parseScore(value: unknown): number | null {
     return value;
 }
 
-export function presentScore(value: unknown): ScorePresentation {
-    const score = parseScore(value);
-
+export function presentScore(score: number | null): ScorePresentation {
     if (score === null) {
         return { kind: 'unavailable' };
     }

@@ -670,4 +670,59 @@ for (const sameAccount of [true, false]) {
     equal(resumeStore.vacancyText, sameAccount ? payload.vacancyText : '', 'Текст остаётся только у владельца');
 }
 
+let revisionSubmissions = 0;
+const revisionStore = new CandidateStore({
+    ...api,
+    createAnalysis: async (input) => {
+        revisionSubmissions += 1;
+        return api.createAnalysis(input);
+    },
+});
+await revisionStore.login('learner-a@example.invalid', 'synthetic-password');
+await revisionStore.selectAnalysis('9');
+
+assert(revisionStore.canReviseAnalysis, 'Результат с текстом вакансии можно пересчитать с новым файлом');
+revisionStore.beginResumeRevision();
+
+equal(revisionStore.screen, 'create', 'Главное действие открывает форму');
+equal(revisionStore.vacancyText, 'vacancy-9', 'Текст вакансии переносится в форму');
+equal(revisionStore.resumeFile, null, 'Пользователь выбирает обновлённый файл сам');
+equal(revisionSubmissions, 0, 'Переход не запускает анализ');
+
+revisionStore.setScreen('list');
+revisionStore.setScreen('create');
+equal(revisionStore.vacancyText, '', 'Обычный новый анализ открывается с пустой формой');
+
+const historyCalls: Array<string | undefined> = [];
+let historyTailFails = true;
+const pageStore = new CandidateStore({
+    ...api,
+    listAnalyses: async (cursor) => {
+        historyCalls.push(cursor);
+
+        if (cursor === undefined) {
+            return { items: [await api.getAnalysis('3'), await api.getAnalysis('2')], next_cursor: 'tail' };
+        }
+
+        if (historyTailFails) {
+            throw new Error('Second page unavailable');
+        }
+
+        return { items: [await api.getAnalysis('2'), await api.getAnalysis('1')], next_cursor: null };
+    },
+});
+await pageStore.login('learner-a@example.invalid', 'synthetic-password');
+assert(await pageStore.loadHistory(), 'Первая порция доступна');
+equal(await pageStore.loadMoreHistory(), false, 'Сбой следующей порции виден');
+equal(pageStore.historyState, 'success', 'Ошибка продолжения не скрывает историю');
+equal(pageStore.items.map((item) => item.analysis_id).join(','), '3,2', 'Первая порция остаётся на экране');
+equal(pageStore.historyMoreState, 'error', 'Есть отдельное состояние отказа для продолжения');
+
+historyTailFails = false;
+assert(await pageStore.loadMoreHistory(), 'Продолжение можно повторить');
+equal(pageStore.items.map((item) => item.analysis_id).join(','), '3,2,1', 'Порядок сервера сохранён, повторов нет');
+equal(pageStore.historyCursor, null, 'Следующего курсора нет');
+equal(await pageStore.loadMoreHistory(), false, 'После конца истории запрос не отправляется');
+equal(historyCalls.join(','), ',tail,tail', 'Повтор использует тот же курсор');
+
 console.log('candidate_store_tests=PASS');

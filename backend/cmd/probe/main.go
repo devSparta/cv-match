@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,83 +10,77 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"edu.local/backend/internal/analysis"
 )
 
 func main() {
 	ds := flag.Bool("ds", false, "POST synthetic control input to configured DS")
 	flag.Parse()
 
-	target := "http://127.0.0.1:8080/health"
-	method := http.MethodGet
-	var body io.Reader
 	if *ds {
-		base := os.Getenv("DS_BASE_URL")
-		if base == "" {
-			fmt.Println("probe=missing_configuration")
-			os.Exit(1)
-		}
-		target = strings.TrimRight(base, "/") + "/score"
-		method = http.MethodPost
-		body = bytes.NewBufferString(`{"resume_text":"Go PostgreSQL","vacancy_text":"Go PostgreSQL Docker"}`)
+		os.Exit(probeScore())
 	}
 
-	req, err := http.NewRequest(method, target, body)
+	os.Exit(probeHealth())
+}
+
+func probeScore() int {
+	base := strings.TrimSpace(os.Getenv("DS_BASE_URL"))
+	if base == "" {
+		fmt.Println("probe=missing_configuration")
+		return 1
+	}
+
+	analyzer, err := analysis.NewHTTPAnalyzer(base, os.Getenv("DS_TIMEOUT"), "probe")
 	if err != nil {
 		fmt.Println("probe=invalid_configuration")
-		os.Exit(1)
+		return 1
 	}
 
-	if *ds {
-		req.Header.Set("Content-Type", "application/json")
+	result, err := analyzer.Analyze(context.Background(), "Go PostgreSQL", "Go PostgreSQL Docker")
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		fmt.Println("probe=score_timeout")
+		return 1
+	case err != nil:
+		fmt.Printf("probe=score_failed reason=%q\n", err.Error())
+		return 1
+	case result.Score != 100:
+		fmt.Printf("probe=unexpected_control_result score=%d expected=100\n", result.Score)
+		return 1
+	default:
+		fmt.Println("probe=ok operation=score expected=100")
+		return 0
 	}
+}
 
+func probeHealth() int {
 	client := &http.Client{
 		Timeout: 3 * time.Second,
-		CheckRedirect: func(*http.Request,
-			[]*http.Request,
-		) error {
+		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 
-	resp, err := client.Do(req)
+	response, err := client.Get("http://127.0.0.1:8080/health")
 	if err != nil {
 		fmt.Println("probe=transport_failed")
-		os.Exit(1)
+		return 1
 	}
-	defer resp.Body.Close()
+	defer response.Body.Close()
 
-	if resp.StatusCode != 200 {
-		fmt.Printf("probe=http_failed status=%d\n", resp.StatusCode)
-		os.Exit(1)
+	if response.StatusCode != http.StatusOK {
+		fmt.Printf("probe=http_failed status=%d\n", response.StatusCode)
+		return 1
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 16385))
+	data, err := io.ReadAll(io.LimitReader(response.Body, 16385))
 	if err != nil || len(data) > 16384 {
 		fmt.Println("probe=body_failed")
-		os.Exit(1)
+		return 1
 	}
 
-	if *ds {
-		var result struct {
-			Score *int `json:"score"`
-		}
-
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&result) != nil || result.Score == nil || *result.Score != 100 {
-			fmt.Println("probe=unexpected_control_result")
-			os.Exit(1)
-		}
-
-		var extra any
-		if decoder.Decode(&extra) != io.EOF {
-			fmt.Println("probe=trailing_data")
-			os.Exit(1)
-		}
-
-		fmt.Println("probe=ok operation=score expected=100")
-	} else {
-		fmt.Println("probe=ok operation=health")
-	}
+	fmt.Println("probe=ok operation=health")
+	return 0
 }

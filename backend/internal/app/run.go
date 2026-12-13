@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -35,6 +36,16 @@ func Run() {
 		return
 	}
 
+	scoreSource := os.Getenv("SCORE_SOURCE")
+	if scoreSource == "" {
+		scoreSource = "score-local-v1"
+	}
+
+	analyzer, err := analysis.NewHTTPAnalyzer(os.Getenv("DS_BASE_URL"), os.Getenv("DS_TIMEOUT"), scoreSource)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	app := &httpapi.App{
 		DB:           db,
 		Sessions:     auth.NewSessions(time.Now),
@@ -42,11 +53,10 @@ func Run() {
 		UploadDir:    os.Getenv("UPLOAD_DIR"),
 		Extractor:    document.NewExtractor(),
 		Analysis: &analysis.Service{
-			DB: db,
-			Analyzer: &analysis.StubAnalyzer{
-				Delay: time.Second,
-			},
+			DB:       db,
+			Analyzer: analyzer,
 		},
+		CORSOrigins: strings.TrimSpace(os.Getenv("CORS_ORIGINS")),
 	}
 
 	server := &http.Server{

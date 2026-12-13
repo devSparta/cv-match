@@ -11,7 +11,7 @@ import { Button, SimpleCell, Spinner } from '@vkontakte/vkui';
 
 import { presentScore } from '../analysis/scorePresentation';
 import type { CandidateStore } from '../state/candidateStore';
-import { resultText } from '../texts/analysisResult';
+import { texts } from '../texts';
 import ErrorMessage from './ErrorMessage';
 
 import './HistoryPanel.css';
@@ -23,6 +23,7 @@ type HistoryPanelProps = {
 const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps) {
     const isLoggingOut = store.authState === 'loading';
     const isLoading = store.historyState === 'loading';
+    const loadingMore = store.historyMoreState === 'loading';
 
     useEffect(() => {
         void store.loadHistory();
@@ -32,7 +33,7 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
         <main className="workspace-page" aria-labelledby="workspace-title">
             <header className="workspace-page__heading">
                 <div>
-                    <h1 id="workspace-title">Рабочее пространство</h1>
+                    <h1 id="workspace-title">{texts.history.title}</h1>
 
                     <div className="workspace-account">
                         <span className="workspace-account__email">{store.user?.email}</span>
@@ -45,10 +46,10 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
                             before={<Icon20DoorArrowRightOutline aria-hidden="true" />}
                             loading={isLoggingOut}
                             disabled={isLoggingOut}
-                            aria-label={isLoggingOut ? 'Выходим из аккаунта…' : 'Выйти из аккаунта'}
+                            aria-label={isLoggingOut ? texts.auth.signingOut : texts.action.signOut}
                             onClick={() => void store.logout()}
                         >
-                            Выйти из аккаунта
+                            {texts.action.signOut}
                         </Button>
                     </div>
                 </div>
@@ -57,18 +58,15 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
             <ErrorMessage>{store.authError}</ErrorMessage>
 
             {isLoggingOut && (
-                <p role="status" aria-live="polite">Выходим из аккаунта…</p>
+                <p role="status" aria-live="polite">{texts.auth.signingOut}</p>
             )}
 
             <section className="workspace-welcome">
                 <div className="workspace-welcome__copy">
-                    <p className="workspace-eyebrow">РЕЗЮМЕ И ВАКАНСИЯ</p>
-
-                    <h2>Посмотрите, насколько вы подходите друг другу</h2>
+                    <h2>{texts.history.welcome}</h2>
 
                     <p>
-                        Загрузите резюме, вставьте текст вакансии и получите оценку соответствия
-                        от 0 до 100 - насколько ваш опыт подходит под требования работодателя.
+                        {texts.history.description}
                     </p>
                 </div>
 
@@ -78,13 +76,13 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
                     disabled={isLoggingOut}
                     onClick={() => store.setScreen('create')}
                 >
-                    Новый анализ
+                    {texts.action.newAnalysis}
                 </Button>
             </section>
 
             <section className="history-section" aria-labelledby="history-title">
                 <header className="history-section__header">
-                    <h2 id="history-title">История анализов</h2>
+                    <h2 id="history-title">{texts.history.section}</h2>
 
                     <Button
                         type="button"
@@ -94,13 +92,13 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
                         disabled={isLoading || isLoggingOut}
                         onClick={() => void store.loadHistory()}
                     >
-                        Обновить
+                        {texts.action.refresh}
                     </Button>
                 </header>
 
                 {store.historyState === 'idle' && (
                     <div className="workspace-state">
-                        <p>Загрузите историю, чтобы посмотреть сохранённые результаты.</p>
+                        <p>{texts.history.loadDescription}</p>
 
                         <Button
                             type="button"
@@ -108,7 +106,7 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
                             disabled={isLoggingOut}
                             onClick={() => void store.loadHistory()}
                         >
-                            Загрузить историю
+                            {texts.history.load}
                         </Button>
                     </div>
                 )}
@@ -117,7 +115,7 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
                     <div className="workspace-state" role="status" aria-live="polite" aria-busy="true">
                         <Spinner size="medium" aria-hidden="true" />
 
-                        <p>Загружаем историю анализов…</p>
+                        <p>{texts.history.loading}</p>
                     </div>
                 )}
 
@@ -132,7 +130,7 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
                                 disabled={isLoggingOut}
                                 onClick={() => void store.loadHistory()}
                             >
-                                Повторить загрузку
+                                {texts.history.retry}
                             </Button>
                         </div>
                     </div>
@@ -142,9 +140,9 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
                     <div className="workspace-state">
                         <Icon28DocumentOutline aria-hidden="true" />
 
-                        <h3>Анализов пока нет</h3>
+                        <h3>{texts.history.emptyTitle}</h3>
 
-                        <p>Создайте первый анализ - здесь появится его результат.</p>
+                        <p>{texts.history.emptyDescription}</p>
 
                         <Button
                             type="button"
@@ -152,18 +150,18 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
                             disabled={isLoggingOut}
                             onClick={() => store.setScreen('create')}
                         >
-                            Создать первый анализ
+                            {texts.history.first}
                         </Button>
                     </div>
                 )}
 
-                {store.historyState === 'success' && store.items.length > 0 && (
+                {store.items.length > 0 && (
                     <ul className="history-list">
                         {store.items.map((item) => {
                             const score = presentScore(item.result.score);
                             const scoreLabel = score.kind === 'measured'
-                                ? resultText.scaleValue(score.score)
-                                : resultText.unavailable.title;
+                                ? texts.result.scaleValue(score.score)
+                                : texts.result.unavailable.title;
 
                             return (
                                 <li key={item.analysis_id}>
@@ -178,22 +176,45 @@ const HistoryPanel = observer(function HistoryPanel({ store }: HistoryPanelProps
                                         after={score.kind === 'measured' ? (
                                             <span className="history-score">
                                                 {score.score}
-                                                <span>/ 100</span>
+                                                <span>{texts.result.scaleShort}</span>
                                             </span>
                                         ) : (
                                             <span className="history-score">
                                                 <span>{scoreLabel}</span>
                                             </span>
                                         )}
-                                        aria-label={`Открыть анализ ${item.analysis_id}. ${scoreLabel}`}
+                                        aria-label={texts.history.open(item.analysis_id, scoreLabel)}
                                         onClick={() => void store.selectAnalysis(item.analysis_id)}
                                     >
-                                        {vacancyPreview(item.vacancy_text) || resultText.vacancyUnavailable}
+                                        {vacancyPreview(item.vacancy_text) || texts.result.vacancyUnavailable}
                                     </SimpleCell>
                                 </li>
                             );
                         })}
                     </ul>
+                )}
+
+                {store.historyState === 'success' && store.items.length > 0 && (
+                    <footer className="history-pagination">
+                        <ErrorMessage>{store.historyMoreError}</ErrorMessage>
+
+                        {loadingMore && <p role="status">{texts.history.loadingMore}</p>}
+
+                        {store.historyCursor !== null ? (
+                            <Button
+                                type="button"
+                                mode="secondary"
+                                size="l"
+                                loading={loadingMore}
+                                disabled={loadingMore || isLoggingOut}
+                                onClick={() => void store.loadMoreHistory()}
+                            >
+                                {store.historyMoreState === 'error' ? texts.history.retry : texts.history.more}
+                            </Button>
+                        ) : (
+                            <p role="status">{texts.history.end}</p>
+                        )}
+                    </footer>
                 )}
             </section>
         </main>
@@ -211,5 +232,5 @@ function vacancyPreview(value: string): string {
 function formatDate(value: string): string {
     const date = new Date(value);
 
-    return Number.isNaN(date.getTime()) ? 'Дата неизвестна' : date.toLocaleString('ru-RU');
+    return Number.isNaN(date.getTime()) ? texts.history.unknownDate : date.toLocaleString('ru-RU');
 }

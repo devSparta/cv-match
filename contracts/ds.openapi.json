@@ -10,9 +10,29 @@
     }
   ],
   "paths": {
+    "/health": {
+      "get": {
+        "operationId": "scoreHealth",
+        "responses": {
+          "200": {
+            "description": "Сервис оценки готов принимать запросы."
+          }
+        }
+      }
+    },
     "/score": {
       "post": {
         "operationId": "score",
+        "parameters": [
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "description": "Идентификатор исходного запуска анализа для журналов.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {

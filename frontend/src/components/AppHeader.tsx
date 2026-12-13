@@ -6,6 +6,8 @@ import {
     Icon56LogoVkColor,
 } from '@vkontakte/icons';
 
+import { texts } from '../texts';
+
 type AppHeaderProps = {
     appearance: 'light' | 'dark';
     onToggleTheme: () => void;
@@ -15,7 +17,7 @@ type AppHeaderProps = {
 
 export default function AppHeader({ appearance, onToggleTheme, onHome, homeDisabled }: AppHeaderProps) {
     const isDark = appearance === 'dark';
-    const themeLabel = isDark ? 'Включить светлую тему' : 'Включить тёмную тему';
+    const themeLabel = isDark ? texts.app.light : texts.app.dark;
 
     return (
         <header className="app-header">
@@ -26,13 +28,13 @@ export default function AppHeader({ appearance, onToggleTheme, onHome, homeDisab
                 hoverMode="opacity"
                 activeMode="opacity"
                 focusVisibleMode="outside"
-                aria-label="CV Match: на главную"
+                aria-label={texts.app.home}
                 disabled={homeDisabled}
                 onClick={onHome}
             >
                 <Icon56LogoVkColor aria-hidden="true" />
 
-                <span>CV Match</span>
+                <span>{texts.app.name}</span>
             </Tappable>
 
             <IconButton

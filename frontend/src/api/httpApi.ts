@@ -9,6 +9,8 @@ import type {
     CandidateUser,
     CreateAnalysisInput,
     CreateAnalysisOptions,
+    Vacancy,
+    VacancyPage,
 } from '../types/candidate';
 
 import { ApiError } from './apiError';
@@ -32,11 +34,13 @@ type WireResult = { score?: unknown } | null;
 
 type WireHistory = {
     items: Array<Omit<AnalysisRecord, 'result'> & { result?: WireResult }>;
+    next_cursor?: unknown;
 };
 
 type JobStatus = Job & {
     created_at: string;
     score_source?: string;
+    vacancy_text?: unknown;
     result?: WireResult;
     error?: ErrorBody;
 };
@@ -53,7 +57,6 @@ export function createHttpApi(): CandidateApi {
     let refreshVersion = 0;
     let authChanging = false;
     let draft: DraftRequest | null = null;
-    const vacancies = new Map<string, string>();
 
     async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
         const timeout = AbortSignal.timeout(requestTimeoutMs);
@@ -150,7 +153,6 @@ export function createHttpApi(): CandidateApi {
 
             const value = await run();
             draft = null;
-            vacancies.clear();
 
             return value;
         } finally {
@@ -158,23 +160,21 @@ export function createHttpApi(): CandidateApi {
         }
     }
 
-    async function listAnalyses(): Promise<AnalysisList> {
-        const version = sessionVersion;
-        const response = await protectedRequest<WireHistory>('/analyses');
+    async function listAnalyses(cursor?: string): Promise<AnalysisList> {
+        const path = cursor ? '/analyses?cursor=' + encodeURIComponent(cursor) : '/analyses';
+        const response = await protectedRequest<WireHistory>(path);
         const items = response.items.map((item) => ({
             ...item,
+            vacancy_text: readableVacancy(item.vacancy_text),
             result: { score: parseScore(item.result?.score) },
         }));
 
-        if (version === sessionVersion) {
-            vacancies.clear();
-
-            for (const item of items) {
-                vacancies.set(item.analysis_id, item.vacancy_text);
-            }
-        }
-
-        return { items };
+        return {
+            items,
+            next_cursor: typeof response.next_cursor === 'string' && response.next_cursor !== ''
+                ? response.next_cursor
+                : null,
+        };
     }
 
     async function waitForJob(job: Job, options: CreateAnalysisOptions): Promise<AnalysisRecord> {
@@ -227,14 +227,18 @@ export function createHttpApi(): CandidateApi {
 
         listAnalyses,
 
+        async listVacancies(analysisId, cursor, signal) {
+            const path = '/analyses/' + encodeURIComponent(analysisId) + '/vacancies';
+            const query = cursor === null ? '' : '?cursor=' + encodeURIComponent(cursor);
+            const page = await protectedRequest<unknown>(path + query, { signal });
+
+            return page === undefined ? null : readVacancyPage(page);
+        },
+
         async getAnalysis(analysisId) {
             const status = await protectedRequest<JobStatus>('/analyses/' + encodeURIComponent(analysisId));
 
-            if (!vacancies.has(analysisId)) {
-                await listAnalyses();
-            }
-
-            return analysisRecord(status, vacancies.get(analysisId));
+            return analysisRecord(status);
         },
 
         async createAnalysis(input, options = {}) {
@@ -281,11 +285,10 @@ export function createHttpApi(): CandidateApi {
                 }
 
                 const result = await waitForJob(attempt.job, options);
-                const record = { ...result, vacancy_text: vacancyText };
+                const record = { ...result, vacancy_text: result.vacancy_text || vacancyText };
 
                 if (draft === attempt) {
                     draft = null;
-                    vacancies.set(record.analysis_id, vacancyText);
                 }
 
                 return record;
@@ -307,18 +310,47 @@ export function createHttpApi(): CandidateApi {
     };
 }
 
-function analysisRecord(state: JobStatus, vacancyText = ''): AnalysisRecord {
+function analysisRecord(state: JobStatus): AnalysisRecord {
     if (state.status !== 'done' || !state.score_source) {
         throw new ApiError('invalid_analysis_result', '', 502);
     }
 
     return {
         analysis_id: state.job_id,
-        vacancy_text: vacancyText,
+        vacancy_text: readableVacancy(state.vacancy_text),
         created_at: state.created_at,
         score_source: state.score_source,
         result: { score: parseScore(state.result?.score) },
     };
+}
+
+function readVacancyPage(value: unknown): VacancyPage {
+    const page = value as { items?: unknown; next_cursor?: unknown } | null;
+    const cursor = page?.next_cursor;
+    if (!Array.isArray(page?.items) || page.items.length > 10 ||
+        (cursor !== null && (typeof cursor !== 'string' || cursor.trim() === ''))) {
+        throw new ApiError('invalid_response', '', 502);
+    }
+
+    return { items: page.items.map(readVacancy), next_cursor: cursor };
+}
+
+function readVacancy(value: unknown): Vacancy {
+    const item = value as Partial<Record<keyof Vacancy, unknown>> | null;
+    const score = parseScore(item?.score);
+    const url = typeof item?.url === 'string' ? URL.parse(item.url) : null;
+
+    if (score === null || url === null || url.protocol !== 'https:' || url.username || url.password ||
+        typeof item?.id !== 'string' || item.id.trim() === '' ||
+        typeof item.title !== 'string' || item.title.trim() === '') {
+        throw new ApiError('invalid_response', '', 502);
+    }
+
+    return { id: item.id, title: item.title, url: url.href, score };
+}
+
+function readableVacancy(value: unknown): string {
+    return typeof value === 'string' ? value : '';
 }
 
 function readApiError(error: ErrorBody | undefined, status: number): ApiError {
