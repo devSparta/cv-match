@@ -325,6 +325,21 @@ equal(typedCreateCalls, 2, 'После отказа можно повторит�
 equal(typedErrorStore.createState, 'success', 'Повтор после отказа завершается успехом');
 assert(!typedErrorStore.createFieldErrors.file, 'Повтор очищает старую ошибку файла');
 
+const failedAnalysisRequestId = 'c0bb28eef0014908a12ab909133b1f91';
+const analysisFailureStore = new CandidateStore({
+    ...api,
+    createAnalysis: async () => {
+        throw new ApiError('analysis_timeout', 'Private dependency details', 422, undefined, failedAnalysisRequestId);
+    },
+});
+await analysisFailureStore.login('learner-a@example.invalid', 'synthetic-password');
+await analysisFailureStore.createAnalysis(payload);
+equal(
+    analysisFailureStore.createError,
+    'Анализ не уложился в отведённое время. Попробуйте запустить его снова.',
+    'При таймауте форма показывает текст ошибки без номера запроса',
+);
+
 const emailConflictStore = new CandidateStore({
     ...api,
     register: async () => {

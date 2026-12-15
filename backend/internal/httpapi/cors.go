@@ -37,11 +37,12 @@ func (app *App) withCORS(next http.Handler) http.Handler {
 		if originAllowed {
 			headers.Set("Access-Control-Allow-Origin", origin)
 			headers.Set("Access-Control-Allow-Credentials", "true")
+			headers.Set("Access-Control-Expose-Headers", "X-Request-ID")
 		}
 
 		if isPreflight {
 			headers.Set("Access-Control-Allow-Methods", allowedMethodsHeader)
-			headers.Set("Access-Control-Allow-Headers", "Content-Type")
+			headers.Set("Access-Control-Allow-Headers", "Content-Type, X-Request-ID")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -54,7 +55,7 @@ func allowsCORSHeaders(headers http.Header) bool {
 	for _, line := range headers.Values("Access-Control-Request-Headers") {
 		for _, name := range strings.Split(line, ",") {
 			name = strings.TrimSpace(name)
-			if name != "" && !strings.EqualFold(name, "Content-Type") {
+			if name != "" && !(strings.EqualFold(name, "Content-Type") || strings.EqualFold(name, "X-Request-ID")) {
 				return false
 			}
 		}

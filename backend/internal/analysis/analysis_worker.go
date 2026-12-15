@@ -147,7 +147,17 @@ func (app *Service) processAnalysisJob(ctx context.Context, job AnalysisJob) err
 		return interrupted(err)
 	}
 
+	start := time.Now()
 	result, err := app.Analyzer.Analyze(modelCtx, text, vacancyText)
+	timeSpent := time.Since(start).Milliseconds()
+
+	statusAnalyze := "ok"
+	if err != nil || modelCtx.Err() != nil {
+		statusAnalyze = "error"
+	}
+
+	log.Printf("analysis stage=score_call, job_id=%s, request_id=%s, duration_ms=%d, status=%s", job.JobID, requestid.FromContext(ctx), timeSpent, statusAnalyze)
+
 	if modelCtx.Err() != nil {
 		return interrupted(modelCtx.Err())
 	}

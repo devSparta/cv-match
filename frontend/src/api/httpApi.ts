@@ -23,6 +23,7 @@ type ErrorBody = {
     code?: string;
     message?: string;
     field?: string;
+    request_id?: string;
 };
 
 type Job = {
@@ -46,6 +47,7 @@ type JobStatus = Job & {
 };
 
 type DraftRequest = CreateAnalysisInput & {
+    requestId?: string;
     resumeId?: string;
     parsed?: boolean;
     job?: Job;
@@ -82,7 +84,7 @@ export function createHttpApi(): CandidateApi {
                     }
                 }
 
-                throw readApiError(body, response.status);
+                throw readApiError(body, response.status, response.headers.get('X-Request-ID'));
             }
 
             if (response.status === 204 || !response.headers.get('Content-Type')?.includes('application/json')) {
@@ -95,12 +97,14 @@ export function createHttpApi(): CandidateApi {
                 throw error;
             }
 
+            const requestId = new Headers(init.headers).get('X-Request-ID') ?? undefined;
+
             if (timeout.aborted) {
-                throw new ApiError('request_timeout', '', 0);
+                throw new ApiError('request_timeout', '', 0, undefined, requestId);
             }
 
             if (error instanceof TypeError) {
-                throw new ApiError('network_error', '', 0);
+                throw new ApiError('network_error', '', 0, undefined, requestId);
             }
 
             throw error;
@@ -177,7 +181,11 @@ export function createHttpApi(): CandidateApi {
         };
     }
 
-    async function waitForJob(job: Job, options: CreateAnalysisOptions): Promise<AnalysisRecord> {
+    async function waitForJob(
+        job: Job,
+        options: CreateAnalysisOptions,
+        headers: Record<string, string>,
+    ): Promise<AnalysisRecord> {
         const deadline = AbortSignal.timeout(analysisWaitMs);
         const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
         const path = '/analyses/' + encodeURIComponent(job.job_id);
@@ -190,14 +198,14 @@ export function createHttpApi(): CandidateApi {
             }
 
             while (true) {
-                const state = await protectedRequest<JobStatus>(path, { signal });
+                const state = await protectedRequest<JobStatus>(path, { headers, signal });
 
                 if (state.status === 'done') {
                     return analysisRecord(state);
                 }
 
                 if (state.status === 'failed') {
-                    throw readApiError(state.error, 422);
+                    throw readApiError(state.error, 422, headers['X-Request-ID']);
                 }
 
                 options.onPhase?.(state.status === 'queued' ? 'queued' : 'analyzing');
@@ -205,7 +213,7 @@ export function createHttpApi(): CandidateApi {
             }
         } catch (error) {
             if (deadline.aborted && !options.signal?.aborted) {
-                throw new ApiError('analysis_wait_timeout', '', 0);
+                throw new ApiError('analysis_wait_timeout', '', 0, undefined, headers['X-Request-ID']);
             }
 
             throw error;
@@ -245,10 +253,16 @@ export function createHttpApi(): CandidateApi {
             const vacancyText = input.vacancyText.trim();
             const attempt = draft?.resumeFile === input.resumeFile && draft.vacancyText === vacancyText
                 ? draft
-                : { resumeFile: input.resumeFile, vacancyText };
+                : { resumeFile: input.resumeFile, vacancyText, requestId: globalThis.crypto?.randomUUID?.() };
 
             draft = attempt;
+
             const signal = options.signal;
+            const headers: Record<string, string> = {};
+
+            if (attempt.requestId) {
+                headers['X-Request-ID'] = attempt.requestId;
+            }
 
             try {
                 if (!attempt.resumeId) {
@@ -258,6 +272,7 @@ export function createHttpApi(): CandidateApi {
                     body.append('file', input.resumeFile);
                     const upload = await protectedRequest<{ resume_id: string }>('/resumes', {
                         method: 'POST',
+                        headers,
                         body,
                         signal,
                     });
@@ -270,6 +285,7 @@ export function createHttpApi(): CandidateApi {
 
                     await protectedRequest('/resumes/' + encodeURIComponent(attempt.resumeId) + '/parse', {
                         method: 'POST',
+                        headers,
                         signal,
                     });
                     attempt.parsed = true;
@@ -279,12 +295,12 @@ export function createHttpApi(): CandidateApi {
                     options.onPhase?.('starting');
 
                     attempt.job = await protectedRequest<Job>('/analyses', {
-                        ...jsonPost({ resume_id: attempt.resumeId, vacancy_text: vacancyText }),
+                        ...jsonPost({ resume_id: attempt.resumeId, vacancy_text: vacancyText }, headers),
                         signal,
                     });
                 }
 
-                const result = await waitForJob(attempt.job, options);
+                const result = await waitForJob(attempt.job, options, headers);
                 const record = { ...result, vacancy_text: result.vacancy_text || vacancyText };
 
                 if (draft === attempt) {
@@ -301,7 +317,7 @@ export function createHttpApi(): CandidateApi {
                     error.field === 'resume_id' ||
                     (!attempt.parsed && (error.status === 413 || error.status === 415 || error.status === 422))
                 )) {
-                    throw new ApiError(error.code, error.message, error.status, 'file');
+                    throw new ApiError(error.code, error.message, error.status, 'file', error.requestId);
                 }
 
                 throw error;
@@ -353,19 +369,22 @@ function readableVacancy(value: unknown): string {
     return typeof value === 'string' ? value : '';
 }
 
-function readApiError(error: ErrorBody | undefined, status: number): ApiError {
+function readApiError(error: ErrorBody | undefined, status: number, fallbackRequestId?: string | null): ApiError {
+    const requestId = typeof error?.request_id === 'string' ? error.request_id.trim() : '';
+
     return new ApiError(
         typeof error?.code === 'string' ? error.code : 'http_error',
         typeof error?.message === 'string' ? error.message : '',
         status,
         typeof error?.field === 'string' ? error.field : undefined,
+        requestId || fallbackRequestId || undefined,
     );
 }
 
-function jsonPost(body: object): RequestInit {
+function jsonPost(body: object, headers?: Record<string, string>): RequestInit {
     return {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
     };
 }

@@ -3,7 +3,7 @@
 !.env.example
 /before-lesson-02/
 http-client.private.env.json
-/.idea/httpRequests/
+/.idea/
 /requests/fixtures/oversize.txt
 /frontend/node_modules/
 /frontend/dist/

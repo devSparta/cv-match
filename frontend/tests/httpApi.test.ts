@@ -96,7 +96,10 @@ try {
     let statusCalls = 0;
     const phases: CreatePhase[] = [];
 
+    const analysisRequestIds: Array<string | null> = [];
     useServer((path, method, request) => {
+        analysisRequestIds.push(new Headers(request.headers).get('X-Request-ID'));
+
         if (method === 'POST' && path === '/api/v1/resumes') {
             uploads += 1;
             assert((request.body as FormData).get('file') instanceof File, 'Резюме передаётся в поле file');
@@ -140,6 +143,11 @@ try {
     });
 
     equal(uploads, 1, 'Файл загружается один раз');
+    assert(
+        analysisRequestIds[0] !== null && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(analysisRequestIds[0]),
+        'Браузер создаёт UUID для запуска анализа',
+    );
+    equal(new Set(analysisRequestIds).size, 1, 'У загрузки, разбора, запуска и опроса один ID');
     equal(phases.join(','), 'uploading,parsing,starting,queued,analyzing', 'Пользователь видит отдельные этапы');
     equal(analysis.analysis_id, '42', 'Клиент использует ID задачи сервера');
     equal(analysis.result.score, 0, 'Оценка 0 остаётся корректным результатом');
@@ -149,6 +157,29 @@ try {
         : error('unprocessable_entity', 422));
     const rejected = await failure(() => createHttpApi().createAnalysis(input));
     equal(rejected.field, 'file', 'Отказ разбора показан рядом с файлом');
+
+    const originalRequestId = 'c0bb28eef0014908a12ab909133b1f91';
+    const pollRequestId = '0b1c8281a9de42108f68b2a1ab6a9c49';
+    useServer((path) => {
+        switch (path) {
+            case '/api/v1/resumes':
+                return json({ resume_id: '13', status: 'accepted' }, 201);
+            case '/api/v1/resumes/13/parse':
+                return json({ resume_id: '13', status: 'parsed' });
+            case '/api/v1/analyses':
+                return json({ job_id: '44', status: 'failed' });
+            case '/api/v1/analyses/44':
+                return Response.json({
+                    job_id: '44',
+                    status: 'failed',
+                    error: { code: 'analysis_unavailable', request_id: originalRequestId },
+                }, { headers: { 'X-Request-ID': pollRequestId } });
+            default:
+                throw new Error('Неожиданный запрос: ' + path);
+        }
+    });
+    const failedAnalysis = await failure(() => createHttpApi().createAnalysis(input));
+    equal(failedAnalysis.requestId, originalRequestId, 'Ошибка задачи сохраняет ID её исходного запуска');
 
     useServer((path) => {
         const historyItem = {

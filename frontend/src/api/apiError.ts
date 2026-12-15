@@ -6,6 +6,7 @@ export class ApiError extends Error {
         message: string,
         public readonly status: number = 400,
         public readonly field?: string,
+        public readonly requestId?: string,
     ) {
         super(message);
 

@@ -27,7 +27,7 @@ func TestCORSRoutes(t *testing.T) {
 		{name: "allowed origin still needs a session", method: http.MethodGet, origin: allowedOrigin, status: http.StatusUnauthorized, allowOrigin: allowedOrigin},
 		{name: "ordinary request from other origin", method: http.MethodGet, origin: otherOrigin, status: http.StatusUnauthorized},
 		{name: "ordinary options still routed", method: http.MethodOptions, origin: allowedOrigin, status: http.StatusMethodNotAllowed, allowOrigin: allowedOrigin},
-		{name: "allowed JSON preflight", method: http.MethodOptions, origin: allowedOrigin, nextMethod: http.MethodPost, nextHeaders: []string{"content-type"}, status: http.StatusNoContent, allowOrigin: allowedOrigin},
+		{name: "allowed JSON preflight", method: http.MethodOptions, origin: allowedOrigin, nextMethod: http.MethodPost, nextHeaders: []string{"content-type, x-request-id"}, status: http.StatusNoContent, allowOrigin: allowedOrigin},
 		{name: "allowed preflight without extra headers", method: http.MethodOptions, origin: allowedOrigin, nextMethod: http.MethodGet, status: http.StatusNoContent, allowOrigin: allowedOrigin},
 		{name: "other origin", method: http.MethodOptions, origin: otherOrigin, nextMethod: http.MethodPost, status: http.StatusForbidden},
 		{name: "disallowed method", method: http.MethodOptions, origin: allowedOrigin, nextMethod: http.MethodPut, status: http.StatusForbidden},
@@ -57,11 +57,15 @@ func TestCORSRoutes(t *testing.T) {
 			if w.Header().Get("Vary") != "Origin" || w.Header().Get("X-Request-ID") == "" {
 				t.Errorf("missing Vary or request ID: %v", w.Header())
 			}
+			if test.method == http.MethodGet && test.allowOrigin != "" &&
+				w.Header().Get("Access-Control-Expose-Headers") != "X-Request-ID" {
+				t.Errorf("response must expose X-Request-ID: %v", w.Header())
+			}
 			if test.status == http.StatusNoContent {
 				if w.Body.Len() != 0 ||
 					w.Header().Get("Access-Control-Allow-Credentials") != "true" ||
 					w.Header().Get("Access-Control-Allow-Methods") != "GET, POST, DELETE" ||
-					w.Header().Get("Access-Control-Allow-Headers") != "Content-Type" {
+					w.Header().Get("Access-Control-Allow-Headers") != "Content-Type, X-Request-ID" {
 					t.Errorf("unexpected preflight response: headers=%v body=%q", w.Header(), w.Body.String())
 				}
 			}

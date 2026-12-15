@@ -1,7 +1,7 @@
 import json
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
+import time
 
 PORT = 8090
 MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -16,11 +16,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_request(self, code="-", size="-"):
         if self.path == "/score":
+            started_at = getattr(self, "score_started_at", None)
+            if self.command != "POST" or started_at is None:
+                return
+
             request_id = self.headers.get("X-Request-ID", "")
             if not REQUEST_ID.fullmatch(request_id):
                 request_id = "-"
 
-            print(f"score request_id={request_id} status={code}", flush=True)
+            duration_ms = round((time.perf_counter() - started_at) * 1000)
+            print(f"score request_id={request_id} status={code} duration_ms={duration_ms}", flush=True)
 
     def send_json(self, status, value):
         body = json.dumps(value, ensure_ascii=False).encode("utf-8")
@@ -44,6 +49,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/score":
             self.send_score_error(404, "not_found", "Route not found")
             return
+
+        self.score_started_at = time.perf_counter()
 
         if self.headers.get_content_type() != "application/json":
             self.send_score_error(415, "unsupported_media_type", "Send an application/json body")
