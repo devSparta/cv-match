@@ -166,6 +166,8 @@ func (app *Service) processAnalysisJob(ctx context.Context, job AnalysisJob) err
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
 			return interrupted(err)
+		case errors.Is(err, errIncompleteScoreResponse):
+			return fail("incomplete_analysis_result", "Сервис анализа не вернул оценку", "")
 		case errors.Is(err, errInvalidScoreResponse):
 			return fail("invalid_analysis_result", "Сервис анализа вернул некорректный результат", "")
 		case errors.Is(err, errScoreUnavailable):

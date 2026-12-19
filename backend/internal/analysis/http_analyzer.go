@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,10 +18,17 @@ import (
 	"edu.local/backend/internal/requestid"
 )
 
-const maxScoreResponseBytes = 16 * 1024
+const (
+	maxScoreResponseBytes = 16 * 1024
+	maxScoreAttempts      = 3
+	scoreRetryBaseDelay   = 200 * time.Millisecond
+	scoreRetryJitter      = 50 * time.Millisecond
+)
 
 var errInvalidScoreResponse = errors.New("invalid score response")
+var errIncompleteScoreResponse = errors.New("incomplete score response")
 var errScoreUnavailable = errors.New("score service unavailable")
+var errRetryableScoreResponse = errors.New("retryable score response")
 
 type HTTPAnalyzer struct {
 	endpoint string
@@ -62,7 +71,7 @@ func (a *HTTPAnalyzer) Source() string {
 	return a.source
 }
 
-func (a *HTTPAnalyzer) Analyze(ctx context.Context, resumeText, vacancyText string) (AnalysisResult, error) {
+func (a *HTTPAnalyzer) analyzeOnce(ctx context.Context, resumeText, vacancyText string) (AnalysisResult, error) {
 	body, err := json.Marshal(struct {
 		ResumeText  string `json:"resume_text"`
 		VacancyText string `json:"vacancy_text"`
@@ -91,7 +100,11 @@ func (a *HTTPAnalyzer) Analyze(ctx context.Context, resumeText, vacancyText stri
 	}
 	defer response.Body.Close()
 
-	if response.StatusCode != http.StatusOK {
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return AnalysisResult{}, fmt.Errorf("%w: %w (HTTP %d)", errScoreUnavailable, errRetryableScoreResponse, response.StatusCode)
+	default:
 		return AnalysisResult{}, fmt.Errorf("%w: HTTP %d", errScoreUnavailable, response.StatusCode)
 	}
 
@@ -110,16 +123,70 @@ func (a *HTTPAnalyzer) Analyze(ctx context.Context, resumeText, vacancyText stri
 	}
 
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 1 {
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return AnalysisResult{}, errInvalidScoreResponse
+	}
+
+	if len(fields) == 0 {
+		return AnalysisResult{}, errIncompleteScoreResponse
+	}
+
+	rawScore, hasScore := fields["score"]
+	if !hasScore || len(fields) != 1 {
 		return AnalysisResult{}, errInvalidScoreResponse
 	}
 
 	var score *int
-	if err := json.Unmarshal(fields["score"], &score); err != nil || score == nil || *score < 0 || *score > 100 {
+	if err := json.Unmarshal(rawScore, &score); err != nil {
+		return AnalysisResult{}, errInvalidScoreResponse
+	}
+
+	if score == nil {
+		return AnalysisResult{}, errIncompleteScoreResponse
+	}
+
+	if *score < 0 || *score > 100 {
 		return AnalysisResult{}, errInvalidScoreResponse
 	}
 
 	return AnalysisResult{
 		Score: *score,
 	}, nil
+}
+
+func (a *HTTPAnalyzer) Analyze(ctx context.Context, resumeText, vacancyText string) (AnalysisResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, a.client.Timeout)
+	defer cancel()
+
+	delay := scoreRetryBaseDelay
+	for attempt := 1; ; attempt++ {
+		result, err := a.analyzeOnce(ctx, resumeText, vacancyText)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return AnalysisResult{}, ctxErr
+		}
+		if err == nil || !canRetryScoreCall(err) {
+			return result, err
+		}
+		if attempt == maxScoreAttempts {
+			return AnalysisResult{}, fmt.Errorf("%w: attempts: %d", err, attempt)
+		}
+
+		jitter := time.Duration(rand.Int64N(int64(scoreRetryJitter) + 1))
+		select {
+		case <-ctx.Done():
+			return AnalysisResult{}, ctx.Err()
+		case <-time.After(delay + jitter):
+		}
+
+		delay *= 2
+	}
+}
+
+func canRetryScoreCall(err error) bool {
+	if errors.Is(err, errRetryableScoreResponse) {
+		return true
+	}
+
+	var networkErr *net.OpError
+	return errors.As(err, &networkErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }

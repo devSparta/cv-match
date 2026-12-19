@@ -1337,6 +1337,7 @@
               "analysis_unavailable",
               "analysis_failed",
               "invalid_analysis_result",
+              "incomplete_analysis_result",
               "email_exists",
               "refresh_invalid",
               "refresh_expired",

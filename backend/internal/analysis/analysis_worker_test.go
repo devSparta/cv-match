@@ -172,6 +172,7 @@ func TestProcessAnalysisJobAnalyzerFailure(t *testing.T) {
 		{"model failure", 0, errors.New("private model details"), "analysis_failed", "Не удалось выполнить анализ резюме"},
 		{"timeout", 0, context.DeadlineExceeded, "analysis_timeout", "Анализ занял слишком много времени"},
 		{"model unavailable", 0, errScoreUnavailable, "analysis_unavailable", "Сервис анализа временно недоступен"},
+		{"incomplete model response", 0, errIncompleteScoreResponse, "incomplete_analysis_result", "Сервис анализа не вернул оценку"},
 		{"malformed model response", 0, errInvalidScoreResponse, "invalid_analysis_result", "Сервис анализа вернул некорректный результат"},
 		{"negative score", -1, nil, "invalid_analysis_result", "Сервис анализа вернул некорректный результат"},
 		{"score above limit", 101, nil, "invalid_analysis_result", "Сервис анализа вернул некорректный результат"},

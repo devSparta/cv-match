@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"edu.local/backend/internal/requestid"
@@ -52,21 +53,26 @@ func TestHTTPAnalyzerRejectsInvalidResponses(t *testing.T) {
 		body        string
 		status      int
 		want        error
+		attempts    int
 	}{
-		{"missing score", "application/json", `{}`, 200, errInvalidScoreResponse},
-		{"null score", "application/json", `{"score":null}`, 200, errInvalidScoreResponse},
-		{"string score", "application/json", `{"score":"66"}`, 200, errInvalidScoreResponse},
-		{"fractional score", "application/json", `{"score":66.5}`, 200, errInvalidScoreResponse},
-		{"out of range", "application/json", `{"score":101}`, 200, errInvalidScoreResponse},
-		{"trailing data", "application/json", `{"score":66}{}`, 200, errInvalidScoreResponse},
-		{"extra field", "application/json", `{"score":66,"reason":""}`, 200, errInvalidScoreResponse},
-		{"oversize", "application/json", `{"score":66}` + strings.Repeat(" ", maxScoreResponseBytes), 200, errInvalidScoreResponse},
-		{"wrong content type", "text/plain", `{"score":66}`, 200, errInvalidScoreResponse},
-		{"dependency failure", "application/json", `{"score":66}`, 503, errScoreUnavailable},
-		{"redirect", "application/json", `{"score":66}`, 307, errScoreUnavailable},
+		{"missing score", "application/json", `{}`, 200, errIncompleteScoreResponse, 1},
+		{"null score", "application/json", `{"score":null}`, 200, errIncompleteScoreResponse, 1},
+		{"null instead of an object", "application/json", `null`, 200, errInvalidScoreResponse, 1},
+		{"unknown field instead of score", "application/json", `{"reason":""}`, 200, errInvalidScoreResponse, 1},
+		{"string score", "application/json", `{"score":"66"}`, 200, errInvalidScoreResponse, 1},
+		{"fractional score", "application/json", `{"score":66.5}`, 200, errInvalidScoreResponse, 1},
+		{"out of range", "application/json", `{"score":101}`, 200, errInvalidScoreResponse, 1},
+		{"trailing data", "application/json", `{"score":66}{}`, 200, errInvalidScoreResponse, 1},
+		{"extra field", "application/json", `{"score":66,"reason":""}`, 200, errInvalidScoreResponse, 1},
+		{"oversize", "application/json", `{"score":66}` + strings.Repeat(" ", maxScoreResponseBytes), 200, errInvalidScoreResponse, 1},
+		{"wrong content type", "text/plain", `{"score":66}`, 200, errInvalidScoreResponse, 1},
+		{"dependency failure", "application/json", `{"score":66}`, 503, errScoreUnavailable, 3},
+		{"redirect", "application/json", `{"score":66}`, 307, errScoreUnavailable, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			var attempts atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
 				if r.URL.Path != "/score" {
 					t.Errorf("followed a redirect to %s", r.URL.Path)
 				}
@@ -85,6 +91,9 @@ func TestHTTPAnalyzerRejectsInvalidResponses(t *testing.T) {
 			_, err = analyzer.Analyze(context.Background(), "Go", "Go")
 			if !errors.Is(err, test.want) {
 				t.Fatalf("got %v, want %v", err, test.want)
+			}
+			if got := int(attempts.Load()); got != test.attempts {
+				t.Fatalf("got %d attempts, want %d", got, test.attempts)
 			}
 		})
 	}
@@ -112,8 +121,69 @@ func TestHTTPAnalyzerTimeoutAndStoppedService(t *testing.T) {
 
 	server.Close()
 
+	analyzer, err = NewHTTPAnalyzer(server.URL, "2s", "score-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	_, err = analyzer.Analyze(context.Background(), "Go", "Go")
 	if !errors.Is(err, errScoreUnavailable) {
 		t.Fatalf("got %v, want unavailable service", err)
+	}
+}
+
+func TestHTTPAnalyzerRetriesWithSameRequestIDAndBody(t *testing.T) {
+	const id = "original-analysis-request"
+	var attempts atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Request-ID"); got != id {
+			t.Errorf("got request ID %q, want %q", got, id)
+		}
+
+		var payload map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil ||
+			payload["resume_text"] != "Go" || payload["vacancy_text"] != "Go and PostgreSQL" {
+			t.Errorf("unexpected payload %v: %v", payload, err)
+		}
+
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"score":66}`)
+	}))
+	defer server.Close()
+
+	analyzer, err := NewHTTPAnalyzer(server.URL, "2s", "score-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := requestid.WithContext(context.Background(), id)
+	result, err := analyzer.Analyze(ctx, "Go", "Go and PostgreSQL")
+	if err != nil || result.Score != 66 || attempts.Load() != 2 {
+		t.Fatalf("got result %+v, error %v and %d attempts, want score 66 on second attempt", result, err, attempts.Load())
+	}
+}
+
+func TestHTTPAnalyzerTimeoutIncludesRetryPause(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	analyzer, err := NewHTTPAnalyzer(server.URL, "100ms", "score-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = analyzer.Analyze(context.Background(), "Go", "Go")
+	if !errors.Is(err, context.DeadlineExceeded) || attempts.Load() != 1 {
+		t.Fatalf("got error %v and %d attempts, want deadline exceeded before retry", err, attempts.Load())
 	}
 }
