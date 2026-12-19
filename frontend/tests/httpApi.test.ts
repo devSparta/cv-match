@@ -1,5 +1,6 @@
 import { createHttpApi } from '../src/api/httpApi';
 import { ApiError, apiErrorMessage } from '../src/api/apiError';
+import { texts } from '../src/texts';
 import type { CreatePhase } from '../src/types/candidate';
 import { assert, equal } from './assert';
 
@@ -40,6 +41,31 @@ async function failure(work: () => Promise<unknown>): Promise<ApiError> {
 
     throw new Error('Ожидался отказ API');
 }
+
+const operationFallback = texts.error.create;
+const errorMessages = [
+    { code: 'analysis_unavailable', status: 422, expected: texts.error.api.analysis_unavailable },
+    { code: 'unauthorized', status: 401, expected: texts.error.api.unauthorized },
+    { code: 'invalid_vacancy', status: 422, expected: texts.error.field.vacancy_text },
+    { code: 'unprocessable_entity', status: 422, field: 'vacancy_text', expected: texts.error.field.vacancy_text },
+    { code: 'unprocessable_entity', status: 422, field: 'file', expected: texts.error.noText },
+    { code: 'bad_request', status: 400, field: 'file', expected: texts.error.field.file },
+    { code: 'bad_request', status: 400, field: 'unknown', expected: texts.error.checkInput },
+    { code: 'unknown', status: 401, expected: texts.error.signInAgain },
+    { code: 'unknown', status: 403, expected: texts.error.api.forbidden },
+    { code: 'unknown', status: 413, expected: texts.error.tooMuchData },
+    { code: 'unknown', status: 415, expected: texts.error.api.unsupported_media_type },
+    { code: 'unknown', status: 422, expected: texts.error.checkInputAndFile },
+    { code: 'unknown', status: 418, expected: operationFallback },
+    { code: 'analysis_unavailable', status: 502, expected: operationFallback },
+];
+
+for (const { code, status, field, expected } of errorMessages) {
+    const apiError = new ApiError(code, 'Internal details', status, field);
+    equal(apiErrorMessage(apiError, operationFallback), expected, `Сообщение для ${status} ${code} ${field ?? ''}`);
+}
+equal(apiErrorMessage(new Error('Internal details'), operationFallback), operationFallback,
+    'Для неизвестной ошибки выводится сообщение операции');
 
 try {
     let active = false;

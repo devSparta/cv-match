@@ -16,6 +16,13 @@ export class ApiError extends Error {
 
 const messages = new Map<string, string>(Object.entries(texts.error.api));
 const fieldMessages = new Map<string, string>(Object.entries(texts.error.field));
+const messagesByStatus = new Map<number, string>([
+    [401, texts.error.signInAgain],
+    [403, texts.error.api.forbidden],
+    [413, texts.error.tooMuchData],
+    [415, texts.error.api.unsupported_media_type],
+    [422, texts.error.checkInputAndFile],
+]);
 
 export function apiErrorMessage(error: unknown, fallback: string): string {
     if (!(error instanceof ApiError) || error.status >= 500) {
@@ -24,7 +31,7 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
 
     if (error.code === 'invalid_vacancy' ||
         (error.code === 'unprocessable_entity' && error.field === 'vacancy_text')) {
-        return fieldMessages.get('vacancy_text')!;
+        return texts.error.field.vacancy_text;
     }
 
     if (error.code === 'unprocessable_entity' || error.code === 'resume_rejected') {
@@ -35,26 +42,7 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
         return fieldMessages.get(error.field) ?? texts.error.checkInput;
     }
 
-    const message = messages.get(error.code);
-
-    if (message !== undefined) {
-        return message;
-    }
-
-    switch (error.status) {
-        case 401:
-            return texts.error.signInAgain;
-        case 403:
-            return texts.error.api.forbidden;
-        case 413:
-            return texts.error.tooMuchData;
-        case 415:
-            return messages.get('unsupported_media_type')!;
-        case 422:
-            return texts.error.checkInputAndFile;
-        default:
-            return fallback;
-    }
+    return messages.get(error.code) ?? messagesByStatus.get(error.status) ?? fallback;
 }
 
 export function apiErrorField(error: unknown): string | undefined {
