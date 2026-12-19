@@ -17,9 +17,49 @@ import (
 )
 
 func TestAnalysisFlow(t *testing.T) {
-	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("E2E_BASE_URL")), "/")
+	ctx, client := newAnalysisFlow(t, "E2E_BASE_URL")
+	jobID, statusPath := client.startControlAnalysis(t, ctx)
+	state := client.waitForAnalysis(t, ctx, jobID, statusPath)
+	if state.Status != "done" {
+		t.Fatalf("job_id=%s failed: code=%q request_id=%q", jobID, state.Error.Code, state.Error.RequestID)
+	}
+	if state.Result.Score == nil {
+		t.Fatal("completed analysis has no score")
+	}
+	if *state.Result.Score != 100 || strings.TrimSpace(state.ScoreSource) == "" {
+		t.Fatalf("completed analysis: got score=%d source=%q, want score 100 and a source", *state.Result.Score, state.ScoreSource)
+	}
+}
+
+func TestAnalysisUnavailable(t *testing.T) {
+	// Point this variable at a separate local stack with ds stopped.
+	ctx, client := newAnalysisFlow(t, "E2E_UNAVAILABLE_BASE_URL")
+	jobID, statusPath := client.startControlAnalysis(t, ctx)
+	state := client.waitForAnalysis(t, ctx, jobID, statusPath)
+	if state.Status != "failed" || state.Error.Code != "analysis_unavailable" {
+		t.Fatalf("job_id=%s: got status=%q code=%q, want failed with analysis_unavailable", jobID, state.Status, state.Error.Code)
+	}
+	if state.Error.RequestID != client.requestID {
+		t.Fatalf("failed analysis: got request_id=%q, want %q", state.Error.RequestID, client.requestID)
+	}
+	if state.Result.Score != nil || state.ScoreSource != "" {
+		t.Fatal("failed analysis returned a score or score source")
+	}
+
+	var history struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	client.request(t, ctx, http.MethodGet, "/api/v1/analyses", nil, http.StatusOK, &history)
+	if history.Items == nil || len(history.Items) != 0 {
+		t.Fatal("history must remain available and empty for the account with only a failed analysis")
+	}
+}
+
+func newAnalysisFlow(t *testing.T, baseURLEnv string) (context.Context, flowClient) {
+	t.Helper()
+	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv(baseURLEnv)), "/")
 	if baseURL == "" {
-		t.Skip("set E2E_BASE_URL to run against a local CV Match stack")
+		t.Skipf("set %s to run against a local CV Match stack", baseURLEnv)
 	}
 
 	jar, err := cookiejar.New(nil)
@@ -28,7 +68,7 @@ func TestAnalysisFlow(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 
 	client := flowClient{
 		baseURL: baseURL,
@@ -61,12 +101,17 @@ func TestAnalysisFlow(t *testing.T) {
 	}
 
 	client.requestID = runID
+	return ctx, client
+}
+
+func (c flowClient) startControlAnalysis(t *testing.T, ctx context.Context) (string, string) {
+	t.Helper()
 	file := newResumeForm(t, "Go PostgreSQL")
 	var uploaded struct {
 		ID     string `json:"resume_id"`
 		Status string `json:"status"`
 	}
-	client.request(t, ctx, http.MethodPost, "/api/v1/resumes", file, http.StatusCreated, &uploaded)
+	c.request(t, ctx, http.MethodPost, "/api/v1/resumes", file, http.StatusCreated, &uploaded)
 	if uploaded.ID == "" || uploaded.Status != "accepted" {
 		t.Fatalf("upload: got resume_id=%q status=%q, want an accepted resume", uploaded.ID, uploaded.Status)
 	}
@@ -76,7 +121,7 @@ func TestAnalysisFlow(t *testing.T) {
 		ID     string `json:"resume_id"`
 		Status string `json:"status"`
 	}
-	client.request(t, ctx, http.MethodPost, resumePath+"/parse", nil, http.StatusOK, &parsed)
+	c.request(t, ctx, http.MethodPost, resumePath+"/parse", nil, http.StatusOK, &parsed)
 	if parsed.ID != uploaded.ID || parsed.Status != "parsed" {
 		t.Fatalf("parse: got resume_id=%q status=%q, want %q parsed", parsed.ID, parsed.Status, uploaded.ID)
 	}
@@ -93,17 +138,17 @@ func TestAnalysisFlow(t *testing.T) {
 		Status    string `json:"status"`
 		StatusURL string `json:"status_url"`
 	}
-	headers := client.request(t, ctx, http.MethodPost, "/api/v1/analyses", start, http.StatusAccepted, &job)
-	if actual := headers.Get("X-Request-ID"); actual != runID {
-		t.Fatalf("start analysis: got X-Request-ID %q, want %q", actual, runID)
+	headers := c.request(t, ctx, http.MethodPost, "/api/v1/analyses", start, http.StatusAccepted, &job)
+	if actual := headers.Get("X-Request-ID"); actual != c.requestID {
+		t.Fatalf("start analysis: got X-Request-ID %q, want %q", actual, c.requestID)
 	}
 	statusPath := "/api/v1/analyses/" + url.PathEscape(job.ID)
 	if job.ID == "" || (job.Status != "queued" && job.Status != "running") || job.StatusURL != statusPath {
 		t.Fatalf("start analysis: unexpected job response %+v", job)
 	}
 
-	t.Logf("job_id=%s request_id=%s", job.ID, runID)
-	client.waitForScore(t, ctx, job.ID, statusPath)
+	t.Logf("job_id=%s request_id=%s", job.ID, c.requestID)
+	return job.ID, statusPath
 }
 
 type flowClient struct {
@@ -192,38 +237,32 @@ func (c flowClient) request(t *testing.T, ctx context.Context, method, path stri
 	return resp.Header
 }
 
-func (c flowClient) waitForScore(t *testing.T, ctx context.Context, jobID, statusPath string) {
+type analysisState struct {
+	ID          string `json:"job_id"`
+	Status      string `json:"status"`
+	ScoreSource string `json:"score_source"`
+	Result      struct {
+		Score *int `json:"score"`
+	} `json:"result"`
+	Error struct {
+		Code      string `json:"code"`
+		RequestID string `json:"request_id"`
+	} `json:"error"`
+}
+
+func (c flowClient) waitForAnalysis(t *testing.T, ctx context.Context, jobID, statusPath string) analysisState {
 	t.Helper()
 
 	for {
-		var state struct {
-			ID          string `json:"job_id"`
-			Status      string `json:"status"`
-			ScoreSource string `json:"score_source"`
-			Result      struct {
-				Score *int `json:"score"`
-			} `json:"result"`
-			Error struct {
-				Code      string `json:"code"`
-				RequestID string `json:"request_id"`
-			} `json:"error"`
-		}
+		var state analysisState
 		c.request(t, ctx, http.MethodGet, statusPath, nil, http.StatusOK, &state)
 		if state.ID != jobID {
 			t.Fatalf("poll analysis: got job_id=%q, want %q", state.ID, jobID)
 		}
 
 		switch state.Status {
-		case "done":
-			if state.Result.Score == nil {
-				t.Fatal("completed analysis has no score")
-			}
-			if *state.Result.Score != 100 || strings.TrimSpace(state.ScoreSource) == "" {
-				t.Fatalf("completed analysis: got score=%d source=%q, want score 100 and a source", *state.Result.Score, state.ScoreSource)
-			}
-			return
-		case "failed":
-			t.Fatalf("job_id=%s failed: code=%q request_id=%q", jobID, state.Error.Code, state.Error.RequestID)
+		case "done", "failed":
+			return state
 		case "queued", "running":
 		default:
 			t.Fatalf("poll analysis: unexpected status %q", state.Status)
