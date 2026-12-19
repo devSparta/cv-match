@@ -51,6 +51,20 @@ git log --all --format= --name-only -- .env ':(glob)**/.env'
 
 Контрольный TXT содержит `Go PostgreSQL`. Текст вакансии `Go PostgreSQL Docker`. Для проверки маркеров используйте отдельный запуск с другими синтетическими данными. Сопоставьте журналы `backend` и `ds` по `request_id` и поищите точные маркеры в выводе `docker compose --env-file .env logs --since 5m`.
 
+## Критерии и тесты
+
+| Критерий | Проверки | Что закреплено |
+| --- | --- | --- |
+| № 1. Полный путь | `TestAnalysisFlow` в `backend/e2e/analysis_test.go`. | Вход, приём и разбор файла, запуск задачи и контрольная оценка. |
+| № 2. Вход и доступ | `TestAuthLifecycle`, `TestLoginErrors`, `TestProtectedRoutesRequireSession`, `TestResumeAccess`, `TestGetAnalysisStatusAccessAndReadErrors`. | Неверный пароль, защищённые маршруты без сеанса, доступ только к своим данным. |
+| № 2. Приём файла | `TestResumeLifecycle`, `TestUploadErrors`, `TestUploadMaximumSize`, `TestParseRejectedContent`. Проверки формы в `frontend/tests/forms.test.ts`. | Приём корректного файла, размер, пустое содержимое, разбор и ошибки ввода. |
+| № 2. Запуск и состояния | `TestStartAnalysisCreatesJob`, `TestStartAnalysisReturnsExistingJob`, `TestGetAnalysisStatusStates`. Проверки повторной отправки и поздних ответов в `frontend/tests/candidateStore.test.ts`. | Создание задачи, повторный запрос, переходы и отображение состояний. |
+| № 2 и № 3. Отказ обработчика | `TestHTTPAnalyzerTimeoutAndStoppedService`, `TestHTTPAnalyzerRejectsInvalidResponses`, `TestProcessAnalysisJobAnalyzerFailure`, `TestAnalysisUnavailable`. Проверки отображения ошибок в `frontend/tests/httpApi.test.ts`. | Таймаут, недоступность, неверная или неполная оценка. Вход, загрузка и история продолжают работать при остановленном `ds`. |
+| № 4. Данные | `TestWithRequestID`, `TestHTTPAnalyzerSendsTextsAndRequestID` и проверка маркеров на стенде. | Корреляция вызова в тестах. Отсутствие конкретных маркеров в журнале проверяется на реальном прогоне. |
+| № 5. Повторяемый прогон | `go test ./...`, проверки фронтенда из `package.json`, оба сквозных сценария по README. | Все наборы запускаются одной последовательностью команд на подготовленной копии. |
+
+Критерии № 6 и № 7 проверяются наблюдением. Критерий № 8 сверяется с README и работающим интерфейсом.
+
 ## Результаты первого прогона
 
 На отдельном локальном стенде прошли внутренние тесты Go, сборка и проверки фронтенда, `TestAnalysisFlow` и все восемь проверок отказа. Контрольный анализ дал 100 из 100. Конфигурация Compose прошла `config --quiet`. Сервисы для этого прогона запускались отдельными процессами с чистой базой PostgreSQL.

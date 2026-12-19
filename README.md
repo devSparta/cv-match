@@ -3,8 +3,58 @@
 CV Match сравнивает резюме с требованиями вакансии. Пользователь загружает файл,
 вставляет описание вакансии и получает результат с подсказкой, что сделать дальше.
 
-Для первого запуска пройдите разделы 2–5. После запуска откройте
-[интерфейс](http://127.0.0.1:5173).
+## Первый запуск
+
+Понадобятся Git, запущенный Docker Desktop и Git Bash. После клонирования
+откройте Git Bash в корне репозитория и выполните один блок команд.
+
+```bash
+(
+  set -e
+  test -f .env || cp .env.example .env
+  docker info --format '{{.ServerVersion}}'
+  docker compose --env-file .env config --quiet
+  docker compose --env-file .env up -d --wait --wait-timeout 120 db
+
+  for migration in backend/migrations/*.sql; do
+    docker compose --env-file .env exec -T db sh -c \
+      'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$migration"
+  done
+
+  docker compose --env-file .env up -d --build --wait --wait-timeout 120 ds backend frontend
+  curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/health
+  docker compose --env-file .env exec backend probe -ds
+)
+```
+
+Ожидаются `{"status":"ok"}` от Go и `probe=ok operation=score expected=100` от проверки обработчика.
+Если занят порт PostgreSQL, задайте свободный `POSTGRES_PORT` в `.env`.
+Внешние порты API `18080` и интерфейса `5173` определены в `compose.yaml`.
+Назначение остальных переменных описано в разделе 3. При ошибке запуска
+проверьте `docker compose --env-file .env ps` и раздел 8.
+
+### Проверяемый путь
+
+1. Откройте [CV Match](http://127.0.0.1:5173) и зарегистрируйте отдельную запись с синтетическим адресом в домене `example.invalid`.
+2. Войдите и откройте «Новый анализ».
+3. Загрузите `testdata/resume.txt`, вставьте содержимое `testdata/vacancy.txt` и нажмите «Создать анализ».
+4. Убедитесь, что появились оценка и первый шаг. Откройте этот результат из истории.
+
+### Устройство проекта
+
+```mermaid
+flowchart LR
+    browser["Браузер"] -->|"HTTP 5173"| frontend["frontend · Vite"]
+    frontend -->|"/api · backend:8080"| backend["backend · Go"]
+    backend -->|"db:5432"| db["db · PostgreSQL"]
+    backend -->|"POST /score · ds:8090"| ds["ds · оценка"]
+    backend --> files["Том resume_files"]
+    db --> data["Том postgres_data"]
+```
+
+Текущая локальная реализация `ds` возвращает контрольные оценки. Проект принимает TXT в UTF-8, DOCX и PDF с текстовым слоем до 2 МиБ. Распознавание сканов, каталог вакансий и запуск нескольких экземпляров Go находятся за пределами текущего пути.
+
+[Критерии готовности](docs/readiness.md) · [Технический долг](docs/technical-debt.md)
 
 ## 1. Что здесь есть и чего нет
 
@@ -102,7 +152,7 @@ cp .env.example .env
 пользователя. Файлы получают случайные серверные имена и не публикуются
 через статический файловый сервер.
 
-На текущей машине для базы выбран свободный порт:
+Если порт `55432` занят, укажите в `.env` свободный внешний порт, например `15433`.
 
 ```dotenv
 POSTGRES_PORT=15433
@@ -760,6 +810,21 @@ access предназначен отдельный `requests/module-02-expiry.ht
 Запуск `go test ./...` из корня репозитория не подходит:
 файл `go.mod` находится в `backend`.
 
+Для сквозного прогона нужен Go версии из `backend/go.mod` и адрес поднятого
+фронтенда. Для проверки отказа возьмите отдельный стек из чистой копии с собственными томами и
+свободными портами. Подставьте адрес именно этой копии в обе команды.
+
+```bash
+E2E_URL=http://127.0.0.1:5173
+(cd backend && E2E_BASE_URL="$E2E_URL" go test ./e2e -run '^TestAnalysisFlow$' -count=1 -v)
+
+(
+  docker compose --env-file .env stop ds || exit
+  trap 'docker compose --env-file .env start ds' EXIT
+  (cd backend && E2E_UNAVAILABLE_BASE_URL="$E2E_URL" go test ./e2e -run '^TestAnalysisUnavailable$' -count=1 -v)
+)
+```
+
 В HTTP-тестах база подменяется через `sqlmock`.
 Эти тесты не изменяют настоящую базу и не требуют запуска Docker.
 
@@ -784,7 +849,7 @@ docker compose --env-file .env up -d --wait --wait-timeout 120
 
 Флаг `-v` у команды `down` удаляет оба тома вместе с базой и файлами.
 Он применяется только для намеренного полного сброса учебного проекта.
-После сброса снова примените все три SQL-скрипта по порядку и выполните `seed`.
+После сброса снова примените все миграции по порядку. Для создания заранее известных записей используйте `seed`.
 
 ## 8. Типовые ошибки
 
